@@ -1,11 +1,8 @@
 import { restoredBuildReason } from "@t3tools/shared/factoryBoardStatus";
 import {
-  needsDecisionNote,
   checkApprovalWaitsText,
   earlierChecksPassedText,
-  personLookText,
   requestProgressText,
-  reviewDecisionText,
 } from "@t3tools/shared/factoryInbox";
 import { missingMergeDetails, type RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { TechnicalDetails } from "../TechnicalDetails";
@@ -18,6 +15,7 @@ import {
   FactoryExecutionError,
   isPersonLook,
   isReleaseGateRole,
+  meetsGateRole,
   TrimmedNonEmptyString,
   type DecisionRecordView,
   type EnvironmentId,
@@ -32,11 +30,13 @@ import * as Cause from "effect/Cause";
 import { AsyncResult } from "effect/reactivity";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, type Ref, useContext, useRef, useState } from "react";
 
+import { BuildDecision } from "../decisions/BuildDecision";
 import {
   DecisionRecordDrawer,
   type DecisionRecordDrawerProps,
+  isPending,
   recordedReason,
 } from "../decisions/DecisionRecordDrawer";
 import { Button } from "../../components/ui/button";
@@ -64,9 +64,24 @@ interface CandidateReviewProps {
   environmentId: EnvironmentId;
   projectId: ProjectId;
   requestId: FactoryRequestId;
+  /** The request in the person's own words. */
+  request?: string | null | undefined;
   drawer: DecisionRecordDrawerProps;
+  fillCorrection: Ref<(note: string, ticket?: string) => void>;
   visibleDecisions?: DecisionRecordDrawerProps["decisions"];
-  evidence: (approved: boolean) => ReactNode;
+  /** Checks waived for this build, once it is accepted. */
+  waived: number;
+  /** Records that could not be loaded. */
+  alerts: ReactNode;
+  previews: ReactNode;
+  renderEvidence: (approved: boolean, open: boolean) => ReactNode;
+  opinion: ReactNode;
+  /** What a person confirms before approving. Approve stays away until `drawer.canDecide` allows it. */
+  confirmations: ReactNode;
+  /** What is known about a website build that a person judges. */
+  lookStatus: string;
+  /** Whether this viewer may judge that build now. */
+  canTick: boolean;
   location?: string | null;
   tryBuild?: ReactNode;
   readOnly: boolean;
@@ -105,9 +120,18 @@ export function CandidateReview({
   environmentId,
   projectId,
   requestId,
+  request,
   drawer,
+  fillCorrection,
   visibleDecisions: visible,
-  evidence: renderEvidence,
+  waived,
+  alerts,
+  previews,
+  renderEvidence,
+  opinion,
+  confirmations,
+  lookStatus,
+  canTick,
   location,
   tryBuild,
   building,
@@ -129,18 +153,16 @@ export function CandidateReview({
   const gt = useGT();
   const { decisions } = drawer;
   const visibleDecisions = visible ?? decisions;
-  const focusReason = useRef<(id: SteeringDecisionId) => void>(null);
-  const approveBuild = useRef<(id: SteeringDecisionId) => Promise<void>>(null);
-  const [approving, setApproving] = useState(false);
+  const focusDecision = useRef<(id: SteeringDecisionId) => void>(null);
   const localAction = useRef<HTMLButtonElement>(null);
-  const renderDrawer = (nextStep?: DecisionRecordDrawerProps["nextStep"]) =>
-    visibleDecisions.length ? (
+  const renderDrawer = (shown: DecisionRecordDrawerProps["decisions"], decided?: string) =>
+    shown.length ? (
       <DecisionRecordDrawer
+        key={decided}
         {...drawer}
-        decisions={visibleDecisions}
-        focusReason={focusReason}
-        approve={approveBuild}
-        nextStep={nextStep}
+        decisions={shown}
+        defaultOpen={shown.some(isPending)}
+        focusDecision={focusDecision}
       />
     ) : null;
   const m = useMessages();
@@ -345,8 +367,11 @@ export function CandidateReview({
               (runs.error ?? gt`Waiting for a build for this request.`)
             ))}
         </div>
-        {renderEvidence(false)}
-        {renderDrawer()}
+        {alerts}
+        {renderEvidence(false, false)}
+        {previews}
+        {opinion}
+        {renderDrawer(visibleDecisions)}
       </>
     );
   }
@@ -428,7 +453,8 @@ export function CandidateReview({
     return (
       <>
         <p className="text-xs">{job.detail}</p>
-        {renderEvidence(false)}
+        {alerts}
+        {renderEvidence(false, false)}
       </>
     );
   const judgment = candidates.data?.projectJudgment;
@@ -440,14 +466,6 @@ export function CandidateReview({
       (judgment.commands.length > 0 && judgment.commands.every((c) => c.status === "passed")));
   // A website a person judges has the same page proof as a verified build.
   const proven = job?.status === "verified" || (look && projectPassed);
-  const lookStatus =
-    look &&
-    personLookText(judgment.confirmed ? { judgedBy: judgment.confirmed.actor } : {}, gt, (id) => {
-      const member = roster.data?.members?.find(
-        (m) => m.projectId === projectId && m.actorId === id,
-      );
-      return member && memberDisplayName(member);
-    });
   // Approved builds keep their approval when verifier settings change later; only lost proof blocks them.
   const reverify =
     job && proven && (!approval || job.reverify === "proof_lost") ? job.reverify : undefined;
@@ -611,46 +629,57 @@ export function CandidateReview({
       drawer.onDecide &&
       drawer.canDecide?.(d, "approve"),
   );
-  const approveHere =
-    pending && !needsDecisionNote(pending, "approve") ? (
-      <Button
-        size="compact"
-        disabled={approving}
-        onClick={async () => {
-          setApproving(true);
-          await approveBuild.current?.(pending.decisionId);
-          setApproving(false);
-        }}
-      >
-        {reviewDecisionText(gt).approve}
-      </Button>
-    ) : null;
+  const may = (d: DecisionRecordView, action: "approve" | "reject") =>
+    d.permittedActions.includes(action) &&
+    !!drawer.onDecide &&
+    (drawer.canDecide?.(d, action) ?? true);
+  // A decision this viewer can't answer stays in the list below; the text here says who can.
+  const answerable = visibleDecisions.filter(
+    (d) =>
+      isPending(d) &&
+      d.headRevision === candidate.headSha &&
+      d.build === candidate.buildId &&
+      (d.sendBack?.candidateId === candidate.candidateId || runGates.includes(d)) &&
+      (may(d, "approve") || may(d, "reject")),
+  );
+  // Answered by somebody else: a note this viewer had not sent yet is offered back there.
+  const answered = [...liveGates, ...runGates].find((d) => !isPending(d));
+  const releases = answerable.filter((d) => liveGates.includes(d));
+  const main =
+    releases.find((d) => may(d, "approve")) ??
+    answerable.find((d) => may(d, "approve")) ??
+    answerable.find((d) => d.sendBack) ??
+    releases[0] ??
+    answerable[0];
+  const otherDecisions = visibleDecisions.filter(
+    (d) => isPending(d) && d !== main && d !== releaseGate,
+  );
+  const approvers =
+    releaseGate && !roster.error
+      ? (roster.data?.members ?? []).flatMap((member) => {
+          const needed = decisionGateRole(releaseGate) === "owner" ? "owner" : "gate_approver";
+          const name = memberDisplayName(member);
+          return name && member.projectId === projectId && meetsGateRole(member.roles, needed)
+            ? [name]
+            : [];
+        })
+      : [];
   const approvalPrompt = localBuild
     ? gt`Approve this build in Decisions before adding it.`
     : gt`Approve this build in Decisions before merging.`;
-  const prompt = waitsForCheck ? (
-    checkApprovalWaitsText(gt)
-  ) : approvalAccess === "loading" ? (
-    gt`Checking permissions…`
-  ) : approvalAccess === "failed" ? (
-    gt`Could not check approval access. Refresh to try again.`
-  ) : approveHere ? (
-    approveHere
-  ) : pending ? (
-    <Button
-      size="sm-multiline"
-      variant="outline"
-      onClick={() => focusReason.current?.(pending.decisionId)}
-    >
-      {approvalPrompt}
-    </Button>
-  ) : releaseGate && decisionGateRole(releaseGate) === "owner" ? (
-    gt`Waiting for the project owner to approve this build.`
-  ) : !drawer.onDecide || releaseGate?.state === "open" ? (
-    gt`Waiting for a project approver to approve this build.`
-  ) : (
-    approvalPrompt
-  );
+  const prompt = waitsForCheck
+    ? checkApprovalWaitsText(gt)
+    : approvalAccess === "loading"
+      ? gt`Checking permissions…`
+      : approvalAccess === "failed"
+        ? gt`Could not check approval access. Refresh to try again.`
+        : pending
+          ? approvalPrompt
+          : releaseGate && decisionGateRole(releaseGate) === "owner"
+            ? gt`Waiting for the project owner to approve this build.`
+            : !drawer.onDecide || releaseGate?.state === "open"
+              ? gt`Waiting for a project approver to approve this build.`
+              : approvalPrompt;
   const localPermission = gt`Approved. Ask a project approver to add it to your project.`;
   const deliveryHold = () => {
     if (invalidLink)
@@ -1005,116 +1034,75 @@ export function CandidateReview({
       });
   };
   const sensitive = new Set(candidate.sensitivePaths);
-  const panel = (
-    <section
-      className="space-y-2 rounded-lg border border-border p-3 text-xs break-words"
-      data-testid="candidate-review"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        {(!judgment || look) && <strong>{gt`Verification`}</strong>}
-        <span role="status">
-          {stale
-            ? gt`Build superseded`
-            : judgment && !look && verification?.status === "blocked"
-              ? gt`Project checks did not pass`
-              : lookStatus && verification?.status === "project_checks_passed"
-                ? lookStatus
-                : waitsForCheck && (projectPassed || verification?.status === "verified")
-                  ? earlierChecksPassedText(gt)
-                  : projectPassed && !look
-                    ? gt`Project checks passed`
-                    : verification?.status === "failed"
-                      ? gt`Failed`
-                      : verification?.status === "blocked"
-                        ? gt`Blocked`
-                        : notice &&
-                            (verification?.status === "pending" ||
-                              verification?.status === "running")
-                          ? notice
-                          : verification?.status === "pending"
-                            ? progress === "resuming"
-                              ? requestProgressText("resuming", gt)
-                              : gt`Queued for verification`
-                            : verification?.status === "running"
-                              ? gt`Verifying`
-                              : verification?.status === "verified"
-                                ? gt`Verified`
-                                : gt`Unknown`}{" "}
-          {(!judgment || (look && verification?.status === "blocked")) &&
-            verification?.detail &&
-            blockedDetail(verification.detail)}
-        </span>
-        {refreshButton}
-      </div>
-      {!stale && verification?.status === "verified" && location && (
-        <p className="wrap-anywhere">{location}</p>
-      )}
-      {!merged &&
-        !stale &&
-        (verification?.status === "verified" ||
-          (look && verification?.status === "project_checks_passed")) &&
-        tryBuild}
-      {!!candidates.data?.projectChecks?.length && (
-        <ProjectCheckResults
-          key={candidate.candidateId}
-          checks={candidates.data.projectChecks}
-          environmentId={environmentId}
-          candidateId={candidate.candidateId}
-          isOwner={isOwner && !readOnly}
-          refresh={candidates.refresh}
-        />
-      )}
-      {job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />}
-      <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">
-        <p className="font-medium">
-          {target ??
-            (localBuild ? gt`Review build & approvals` : gt`Missing repository or target branch.`)}
-        </p>
-        <TechnicalDetails>
-          <p>
-            {gt`Source`} <code>{candidate.branchName}</code> · {gt`Build`}{" "}
-            <code>{candidate.buildId}</code> · {gt`Intent revision`} {run.intentRevision}
-          </p>
-          <p>
-            {gt`Base`} <code>{candidate.baseSha}</code>
-          </p>
-          <p>
-            {gt`Head`} <code>{candidate.headSha}</code>
-          </p>
-          {merged && !run.localDelivery && (
-            <p>
-              {gt`Merged`} <code>{merged}</code>
-            </p>
-          )}
-          {approval && <p>{approval.decisionId}</p>}
-        </TechnicalDetails>
-      </div>
-      {sensitive.size > 0 || candidate.sensitiveClearedBy === "yolo" ? (
-        <p className="font-medium">
-          {gt`Sensitive files`} ({sensitive.size}) ·{" "}
-          {candidate.sensitiveClearedBy === "engineer"
-            ? gt`Engineer reviewed`
-            : candidate.sensitiveClearedBy === "yolo"
-              ? gt`YOLO clearance without engineer review`
-              : gt`No clearance recorded`}
-        </p>
+  const problem =
+    !stale &&
+    !merged &&
+    (!!issue ||
+      !!commandFailed ||
+      verification?.status === "failed" ||
+      verification?.status === "blocked");
+  const evidence = renderEvidence(!!approval, problem);
+  // The person confirms each result there before approving, so it stays above the decision.
+  const evidenceFirst = problem || (!!judgment && !look);
+  const projectChecksFailed = candidates.data?.projectChecks?.some((c) => c.status !== "passed");
+  const projectChecks = !!candidates.data?.projectChecks?.length && (
+    <ProjectCheckResults
+      key={candidate.candidateId}
+      checks={candidates.data.projectChecks}
+      environmentId={environmentId}
+      candidateId={candidate.candidateId}
+      isOwner={isOwner && !readOnly}
+      refresh={candidates.refresh}
+    />
+  );
+  const bugfixProof = job?.bugfixProof && <BugfixProofPanel proof={job.bugfixProof} />;
+  const bugfixProven = job?.bugfixProof?.outcome === "proven";
+  const holdLine = hold && (
+    <>
+      {hold}
+      {!conflictingPr && !approval && pinnedGate ? (
+        <>
+          {" "}
+          · <code>{pinnedGate}</code>
+        </>
       ) : null}
-      <details>
-        <summary className="cursor-pointer">
-          {gt`Changed files`} ({candidate.changedPaths.length})
-        </summary>
-        <ul className="max-h-48 overflow-auto py-1 [overflow-wrap:anywhere]">
-          {candidate.changedPaths.map((path) => (
-            <li key={path} className="font-mono">
-              {sensitive.has(path) ? <strong>{gt`Sensitive`} · </strong> : null}
-              <bdi>{path}</bdi>
-            </li>
-          ))}
-        </ul>
-        <p>
-          {gt`Build digest`} <code className="break-all">{candidate.buildDigest}</code>
-        </p>
-      </details>
+      {!conflictingPr && hold === prompt && approvers.length > 0 ? (
+        <> {gt`Can approve: ${{ names: approvers.join(", ") }}`}</>
+      ) : conflictingPr || !target || !needsPermission ? (
+        holdOwner
+      ) : null}
+    </>
+  );
+  const deliveryStep = () => {
+    if (merged && !conflictingPr) return deliveredLabel;
+    if (!ready) return null;
+    if (movedBase) return gt`This approval applies only to the earlier build.`;
+    if (hold) return holdLine;
+    if (localReady) return gt`Approved. Add it to your project next.`;
+    const githubAction = canPrepare
+      ? needsUpdate
+        ? prepareLabel
+        : gt`Approved. Open a pull request on GitHub next.`
+      : canDeliver
+        ? retry
+          ? gt`Retry delivery`
+          : gt`Review delivery`
+        : canCheck
+          ? gt`Check pull request`
+          : null;
+    return canApprove ? (
+      githubAction
+    ) : (
+      <>
+        {githubAction} {gt`A project approver must deliver this build.`}
+      </>
+    );
+  };
+  const next = approval && deliveryStep();
+  // The decision place already says it, or offers the button for it.
+  const holdShown = !movedBase && !!hold && (!!next || (!!main && hold === prompt));
+  const delivery = (
+    <>
       {trustedLink && prUrl ? (
         <a href={prUrl} target="_blank" rel="noreferrer" className="underline">
           {gt`Pull request`} #{prNumber}
@@ -1152,55 +1140,6 @@ export function CandidateReview({
                     : gt`A reviewer requested changes on GitHub, or a review conversation is still open. Once the reviewer approves or dismisses the request and the conversations are resolved, check the pull request again.`
                   : gt`Confirm the remote branch and pull request state before retrying delivery.`}
           </p>
-        </div>
-      ) : null}
-      {restartStatus ? (
-        <p role="status">
-          {restartStatus === "settled"
-            ? gt`This request is settled. Reopen it on the Board first.`
-            : restartStatus === "start_failed" || progress === "startFailed"
-              ? gt`The new build failed to start. Ask a project owner to try starting again on the Board.`
-              : gt`New build queued. Follow it on the Board.`}
-        </p>
-      ) : !merged && stoppedNotice ? (
-        stoppedNotice
-      ) : readOnly ? (
-        unconfirmed
-      ) : !merged && !ready ? (
-        <p>
-          {stale
-            ? gt`This build is no longer current. Refresh to load its replacement.`
-            : commandFailed || verification?.status === "failed"
-              ? decisions.some((d) => d.sendBack)
-                ? gt`Review what happened below. Ask for a fix or stop this request in Decisions.`
-                : gt`Review the failed checks below before deciding what to do.`
-              : judgment && verification?.status !== "blocked"
-                ? look
-                  ? gt`Somebody who can approve has to open this build and tick what they see.`
-                  : gt`Review the project commands and their results before delivery.`
-                : verification?.status === "verified" && issue
-                  ? issue.detail
-                  : verification?.status === "blocked"
-                    ? reverify === "verifier_off"
-                      ? gt`Verification is off for this project. A project owner can turn it on in Project setup.`
-                      : job?.status !== "blocked" || canVerifyAgain
-                        ? gt`Resolve the verification failure and verify again before delivery.`
-                        : gt`Verification is blocked. A project manager or developer can verify this build again.`
-                    : gt`Check results will appear here automatically.`}
-          {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
-        </p>
-      ) : null}
-      {!restartStatus && !readOnly && !merged && canVerifyAgain ? (
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="compact"
-            variant="outline"
-            disabled={busy}
-            onClick={verifyAgain}
-          >{gt`Verify again`}</Button>
-          {rerunError && rerunError.candidateId === candidate.candidateId ? (
-            <span role="alert">{rerunError.message}</span>
-          ) : null}
         </div>
       ) : null}
       {landing && !merged ? (
@@ -1270,7 +1209,7 @@ export function CandidateReview({
           {hold}
           {holdOwner}
         </p>
-      ) : merged ? (
+      ) : merged && !next ? (
         <p role="status">{deliveredLabel}</p>
       ) : null}
       {merged && localReady && run.localDelivery && undo ? (
@@ -1308,16 +1247,8 @@ export function CandidateReview({
       {ready && receipt?.checked ? (
         <p role="status">{gt`Checks and reviews passed for this build.`}</p>
       ) : null}
-      {ready ? (
+      {ready && !holdShown ? (
         <div className="flex flex-wrap items-center gap-2">
-          {publishAllowed && (!judgment || look) ? (
-            <Button
-              size="compact"
-              variant="outline"
-              disabled={busy}
-              onClick={publish}
-            >{gt`Publish preview`}</Button>
-          ) : null}
           {movedBase ? (
             <RebuildLocalChange
               key={candidate.candidateId}
@@ -1331,7 +1262,6 @@ export function CandidateReview({
             />
           ) : localReady && run.baseBranch ? (
             <>
-              {lookStatus && <p>{lookStatus}</p>}
               {judgment?.confirmed && !look && (
                 <p>
                   {gt`Project checks passed`} · {judgment.commands.map((c) => c.command).join(", ")}
@@ -1347,19 +1277,8 @@ export function CandidateReview({
                 onAdd={() => void addLocal()}
               />
             </>
-          ) : hold && hold === approveHere ? (
-            hold
           ) : hold ? (
-            <p className="min-w-0 wrap-anywhere">
-              {hold}
-              {!conflictingPr && !approval && pinnedGate ? (
-                <>
-                  {" "}
-                  · <code>{pinnedGate}</code>
-                </>
-              ) : null}
-              {conflictingPr || !target || !needsPermission ? holdOwner : null}
-            </p>
+            <p className="min-w-0 wrap-anywhere">{holdLine}</p>
           ) : approval ? (
             confirming ? (
               <div className="space-y-2">
@@ -1436,45 +1355,231 @@ export function CandidateReview({
           ) : null}
         </div>
       ) : null}
+    </>
+  );
+  const stoppedOrRestarted = !!restartStatus || (!merged && !!stoppedNotice) || readOnly;
+  const showsDecision =
+    !stoppedOrRestarted || !!main || !!approval || !!merged || !!prNumber || parked || !!shownError;
+  // The one place that says why this build can't be approved yet.
+  const reason = (
+    <>
+      {!merged && !ready && !stoppedOrRestarted ? (
+        <p>
+          {stale
+            ? gt`This build is no longer current. Refresh to load its replacement.`
+            : commandFailed || verification?.status === "failed"
+              ? decisions.some((d) => d.sendBack)
+                ? gt`Read what happened above. Then send the build back or stop this request.`
+                : gt`Review the failed checks above before deciding what to do.`
+              : judgment && verification?.status !== "blocked"
+                ? look
+                  ? gt`Somebody who can approve has to open this build and tick what they see.`
+                  : gt`Review the project commands and their results before delivery.`
+                : verification?.status === "verified" && issue
+                  ? issue.detail
+                  : verification?.status === "blocked"
+                    ? reverify === "verifier_off"
+                      ? gt`Verification is off for this project. A project owner can turn it on in Project setup.`
+                      : job?.status !== "blocked" || canVerifyAgain
+                        ? gt`Resolve the verification failure and verify again before delivery.`
+                        : gt`Verification is blocked. A project manager or developer can verify this build again.`
+                    : gt`Check results will appear here automatically.`}
+          {verification?.status !== "pending" && verification?.status !== "running" && holdOwner}
+        </p>
+      ) : ready && look ? (
+        !approval &&
+        !canTick && (
+          <p>{gt`Somebody who can approve has to open this build and tick what they see.`}</p>
+        )
+      ) : ready && main && !may(main, "approve") && judgment ? (
+        <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
+      ) : null}
+      {!restartStatus && !readOnly && !merged && canVerifyAgain ? (
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={busy}
+            onClick={verifyAgain}
+          >{gt`Verify again`}</Button>
+          {rerunError && rerunError.candidateId === candidate.candidateId ? (
+            <span role="alert">{rerunError.message}</span>
+          ) : null}
+        </div>
+      ) : null}
+    </>
+  );
+  const panel = (
+    <section
+      className="space-y-3 rounded-lg border border-border p-3 text-xs break-words"
+      data-testid="candidate-review"
+    >
+      {request && (
+        <div className="space-y-1 wrap-anywhere">
+          <p className="text-muted-foreground">{gt`You asked for`}</p>
+          <p dir="auto" className="max-h-40 overflow-auto text-sm font-medium whitespace-pre-wrap">
+            {request}
+          </p>
+        </div>
+      )}
+      <div className="flex flex-wrap items-center gap-2">
+        {(!judgment || look) && <strong>{gt`Verification`}</strong>}
+        <span role="status">
+          {stale
+            ? gt`Build superseded`
+            : judgment && !look && verification?.status === "blocked"
+              ? gt`Project checks did not pass`
+              : look && verification?.status === "project_checks_passed"
+                ? lookStatus
+                : waitsForCheck && (projectPassed || verification?.status === "verified")
+                  ? earlierChecksPassedText(gt)
+                  : projectPassed && !look
+                    ? gt`Project checks passed`
+                    : verification?.status === "failed"
+                      ? gt`Failed`
+                      : verification?.status === "blocked"
+                        ? gt`Blocked`
+                        : notice &&
+                            (verification?.status === "pending" ||
+                              verification?.status === "running")
+                          ? notice
+                          : verification?.status === "pending"
+                            ? progress === "resuming"
+                              ? requestProgressText("resuming", gt)
+                              : gt`Queued for verification`
+                            : verification?.status === "running"
+                              ? gt`Verifying`
+                              : verification?.status === "verified"
+                                ? gt`Verified`
+                                : gt`Unknown`}{" "}
+          {!stale && verification?.status === "verified" && waived > 0 && (
+            <>· {gt`Checks passed, ${{ waived }} waived`} </>
+          )}
+          {(!judgment || (look && verification?.status === "blocked")) &&
+            verification?.detail &&
+            blockedDetail(verification.detail)}
+        </span>
+        {refreshButton}
+      </div>
+      {!stale && verification?.status === "verified" && location && (
+        <p className="wrap-anywhere">{location}</p>
+      )}
+      {alerts}
+      {restartStatus ? (
+        <p role="status">
+          {restartStatus === "settled"
+            ? gt`This request is settled. Reopen it on the Board first.`
+            : restartStatus === "start_failed" || progress === "startFailed"
+              ? gt`The new build failed to start. Ask a project owner to try starting again on the Board.`
+              : gt`New build queued. Follow it on the Board.`}
+        </p>
+      ) : !merged && stoppedNotice ? (
+        stoppedNotice
+      ) : readOnly ? (
+        unconfirmed
+      ) : null}
+      {sensitive.size > 0 || candidate.sensitiveClearedBy === "yolo" ? (
+        <p className="font-medium">
+          {gt`Sensitive files`} ({sensitive.size}) ·{" "}
+          {candidate.sensitiveClearedBy === "engineer"
+            ? gt`Engineer reviewed`
+            : candidate.sensitiveClearedBy === "yolo"
+              ? gt`YOLO clearance without engineer review`
+              : gt`No clearance recorded`}
+        </p>
+      ) : null}
+      {projectChecksFailed && projectChecks}
+      {!bugfixProven && bugfixProof}
+      {evidenceFirst && evidence}
+      {otherDecisions.map((d) => (
+        <p key={d.decisionId} className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{gt`Another decision is open: ${{ title: d.title }}`}</span>
+          <Button
+            size="compact"
+            variant="outline"
+            onClick={() => focusDecision.current?.(d.decisionId)}
+          >{gt`Go to this decision`}</Button>
+        </p>
+      ))}
+      {!merged &&
+        !stale &&
+        (verification?.status === "verified" ||
+          (look && verification?.status === "project_checks_passed")) &&
+        tryBuild}
+      {showsDecision && (
+        <BuildDecision
+          rules={drawer}
+          decision={main ?? approval ?? answered}
+          fillCorrection={fillCorrection}
+          confirmations={confirmations}
+          reason={reason}
+          next={next || null}
+          nextAction={localAction}
+        >
+          {delivery}
+        </BuildDecision>
+      )}
+      {!evidenceFirst && evidence}
+      {previews}
+      {ready && publishAllowed && (!judgment || look) ? (
+        <Button
+          size="compact"
+          variant="outline"
+          disabled={busy}
+          onClick={publish}
+        >{gt`Publish preview`}</Button>
+      ) : null}
+      {!projectChecksFailed && projectChecks}
+      {bugfixProven && bugfixProof}
+      <div className="space-y-1 rounded-md bg-muted/50 p-2 [overflow-wrap:anywhere]">
+        <p className="font-medium">
+          {target ??
+            (localBuild ? gt`Review build & approvals` : gt`Missing repository or target branch.`)}
+        </p>
+        <TechnicalDetails>
+          <p>
+            {gt`Source`} <code>{candidate.branchName}</code> · {gt`Build`}{" "}
+            <code>{candidate.buildId}</code> · {gt`Intent revision`} {run.intentRevision}
+          </p>
+          <p>
+            {gt`Base`} <code>{candidate.baseSha}</code>
+          </p>
+          <p>
+            {gt`Head`} <code>{candidate.headSha}</code>
+          </p>
+          {merged && !run.localDelivery && (
+            <p>
+              {gt`Merged`} <code>{merged}</code>
+            </p>
+          )}
+          {approval && <p>{approval.decisionId}</p>}
+        </TechnicalDetails>
+      </div>
+      <details>
+        <summary className="cursor-pointer">
+          {gt`Changed files`} ({candidate.changedPaths.length})
+        </summary>
+        <ul className="max-h-48 overflow-auto py-1 [overflow-wrap:anywhere]">
+          {candidate.changedPaths.map((path) => (
+            <li key={path} className="font-mono">
+              {sensitive.has(path) ? <strong>{gt`Sensitive`} · </strong> : null}
+              <bdi>{path}</bdi>
+            </li>
+          ))}
+        </ul>
+        <p>
+          {gt`Build digest`} <code className="break-all">{candidate.buildDigest}</code>
+        </p>
+      </details>
     </section>
   );
-
-  const deliveryStep = () => {
-    if (merged && !conflictingPr) return deliveredLabel;
-    if (!ready) return null;
-    if (movedBase) return gt`This approval applies only to the earlier build.`;
-    if (hold) return hold;
-    if (localReady) return gt`Approved. Add it to your project next.`;
-    const githubAction = canPrepare
-      ? needsUpdate
-        ? prepareLabel
-        : gt`Approved. Open a pull request on GitHub next.`
-      : canDeliver
-        ? retry
-          ? gt`Retry delivery`
-          : gt`Review delivery`
-        : canCheck
-          ? gt`Check pull request`
-          : null;
-    return canApprove ? (
-      githubAction
-    ) : (
-      <>
-        {githubAction} {gt`A project approver must deliver this build.`}
-      </>
-    );
-  };
-  const next = approval && deliveryStep();
-  const evidence = renderEvidence(!!approval);
   return (
     <>
-      {judgment && evidence}
       {panel}
-      {!judgment && evidence}
+      {opinion}
       {renderDrawer(
-        approval && next
-          ? { decisionId: approval.decisionId, content: next, actionRef: localAction }
-          : undefined,
+        main ? visibleDecisions.filter((d) => d !== main) : visibleDecisions,
+        main?.decisionId,
       )}
     </>
   );

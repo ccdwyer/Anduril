@@ -546,12 +546,13 @@ const makeRpc = Effect.gen(function* () {
         (!lookGate && (!namedRelease || !pmOrigin)) ||
         Option.isNone(yield* resolveProjectRoles()) ||
         !judgment?.passed ||
-        !confirmation ||
-        confirmation.candidateId !== candidate.candidateId ||
         !ids.length ||
-        selected.size !== ids.length ||
-        confirmation.criterionIds.length !== ids.length ||
-        !ids.every((id) => selected.has(id))
+        (!(lookGate && judgment.confirmed) &&
+          (!confirmation ||
+            confirmation.candidateId !== candidate.candidateId ||
+            selected.size !== ids.length ||
+            confirmation.criterionIds.length !== ids.length ||
+            !ids.every((id) => selected.has(id))))
       )
         return yield* new FactoryDecisionError({
           decisionId: input.decisionId,

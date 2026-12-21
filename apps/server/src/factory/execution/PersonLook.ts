@@ -5,9 +5,6 @@ import type * as SqlClient from "effect/sql/SqlClient";
 
 const encodeIds = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
 
-/** The state of a website build whose page opened while the change itself waits for a person. */
-export const LOOK_WAITS = "The page opens without errors. Nobody has checked the change yet.";
-
 /** The frozen sentences of a website request that only a person can judge. */
 export const personLookCriteria = Effect.fn("PersonLook.criteria")(function* (
   sql: SqlClient.SqlClient,

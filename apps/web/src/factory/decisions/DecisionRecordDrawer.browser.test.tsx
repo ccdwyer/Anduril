@@ -10,11 +10,16 @@ import {
   type DecisionRecordView,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { createRef } from "react";
+import { type ComponentProps, createRef } from "react";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
-import { DecisionDraftProvider, DecisionRecordDrawer } from "./DecisionRecordDrawer";
+import { BuildDecision } from "./BuildDecision";
+import {
+  DecisionDraftProvider,
+  DecisionRecordDrawer,
+  type DecisionRecordDrawerProps,
+} from "./DecisionRecordDrawer";
 
 const requestId = FactoryRequestId.make("req:dec-1");
 const stepId = FactoryStepId.make("step:ios");
@@ -70,28 +75,6 @@ const openDecision: DecisionRecordView = {
 };
 
 describe("DecisionRecordDrawer (B2-11)", () => {
-  it("keeps the approval destination when the review remounts", async () => {
-    const actionRef = createRef<HTMLButtonElement>();
-    await using screen = await render(
-      <DecisionDraftProvider enabled>
-        <DecisionRecordDrawer decisions={[openDecision]} onDecide={vi.fn()} />
-      </DecisionDraftProvider>,
-    );
-    await userEvent.fill(screen.getByTestId("decision-rationale-input-dec:2"), "Checked");
-    await userEvent.click(screen.getByTestId("decision-approve-button-dec:2"));
-    await screen.rerender(
-      <DecisionDraftProvider enabled>
-        <button ref={actionRef}>Add</button>
-        <DecisionRecordDrawer
-          key="reviewed"
-          decisions={[{ ...openDecision, action: "approve", state: "closed", approvalValid: true }]}
-          nextStep={{ decisionId: openDecision.decisionId, content: "Approved", actionRef }}
-        />
-      </DecisionDraftProvider>,
-    );
-    expect(actionRef.current).toHaveFocus();
-  });
-
   it("keeps an unsent note apart from the accepted reason and the next decision", async () => {
     const onDecide = vi.fn();
     const answered = {
@@ -184,51 +167,6 @@ describe("DecisionRecordDrawer (B2-11)", () => {
         correction: { candidateId: "build", ticketId: "b" },
         rationale: "Use a shorter list",
       }),
-    );
-  });
-  it("clears the previous ticket when a general note replaces a linked fix", async () => {
-    const fill = createRef<(decision: DecisionRecordView, note: string, ticket?: string) => void>();
-    const decision = {
-      ...openDecision,
-      sendBack: {
-        candidateId: "build",
-        tickets: [
-          { id: "a", title: "Heading", rebuilds: 1 },
-          { id: "b", title: "List", rebuilds: 1 },
-        ],
-        version: 1,
-        previousNote: null,
-        blocked: null,
-      },
-    };
-    const onDecide = vi.fn();
-    await using screen = await render(
-      <DecisionRecordDrawer decisions={[decision]} fillCorrection={fill} onDecide={onDecide} />,
-    );
-    const fix = screen.getByRole("button", { name: "Send back with a note" });
-    const list = screen.getByRole("radio", { name: "List" });
-    fill.current?.(decision, "Shorter list", "b");
-    await expect.element(list).toBeChecked();
-    await expect.element(fix).toBeEnabled();
-    fill.current?.(decision, "More space");
-    await expect.element(list).not.toBeChecked();
-    await expect.element(fix).toBeDisabled();
-    await screen.rerender(
-      <DecisionRecordDrawer
-        decisions={[
-          {
-            ...decision,
-            sendBack: { ...decision.sendBack, tickets: decision.sendBack.tickets.slice(0, 1) },
-          },
-        ]}
-        fillCorrection={fill}
-        onDecide={onDecide}
-      />,
-    );
-    await expect.element(screen.getByRole("radio", { name: "Heading" })).toBeChecked();
-    await userEvent.click(fix);
-    expect(onDecide).toHaveBeenCalledWith(
-      expect.objectContaining({ correction: { candidateId: "build", ticketId: "a" } }),
     );
   });
   it("shows rationale, rejected alternatives, superseded-by link, and invokes typed Approve/Reject", async () => {
@@ -380,5 +318,135 @@ describe("DecisionRecordDrawer (B2-11)", () => {
     expect(screen.container.textContent).not.toContain("1 open");
     expect(screen.getByTestId("decision-approve-button-dec:2").query()).toBeNull();
     expect(screen.getByTestId("decision-reject-button-dec:2").query()).toBeNull();
+  });
+});
+
+describe("BuildDecision", () => {
+  const sendBack = {
+    candidateId: "build",
+    tickets: [
+      { id: "a", title: "Heading", rebuilds: 1 },
+      { id: "b", title: "List", rebuilds: 1 },
+    ],
+    version: 1,
+    previousNote: null,
+    blocked: null,
+  };
+  const place = (
+    decision: DecisionRecordView,
+    onDecide: NonNullable<DecisionRecordDrawerProps["onDecide"]>,
+    props: Partial<ComponentProps<typeof BuildDecision>> = {},
+  ) => (
+    <BuildDecision
+      decision={decision}
+      rules={{ onDecide }}
+      fillCorrection={null}
+      confirmations={null}
+      reason={null}
+      next={null}
+      nextAction={createRef()}
+      {...props}
+    >
+      {props.children}
+    </BuildDecision>
+  );
+
+  it("moves focus to the next step when the review remounts after an approval", async () => {
+    const nextAction = createRef<HTMLButtonElement>();
+    await using screen = await render(
+      <DecisionDraftProvider enabled>
+        {place({ ...openDecision, approvalNoteOptional: true }, vi.fn())}
+      </DecisionDraftProvider>,
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Approve this build" }));
+    await screen.rerender(
+      <DecisionDraftProvider enabled>
+        <div key="reviewed">
+          {place(
+            { ...openDecision, action: "approve", state: "closed", approvalValid: true },
+            vi.fn(),
+            { next: "Approved", nextAction, children: <button ref={nextAction}>Add</button> },
+          )}
+        </div>
+      </DecisionDraftProvider>,
+    );
+    expect(nextAction.current).toHaveFocus();
+  });
+
+  it("clears the previous ticket when a general note replaces a linked fix", async () => {
+    const fill = createRef<(note: string, ticket?: string) => void>();
+    const decision = { ...openDecision, sendBack };
+    const onDecide = vi.fn();
+    await using screen = await render(place(decision, onDecide, { fillCorrection: fill }));
+    fill.current?.("Shorter list", "b");
+    const fix = screen.getByRole("button", { name: "Send back with a note" });
+    const list = screen.getByRole("radio", { name: "List" });
+    await expect.element(list).toBeChecked();
+    await expect.element(fix).toBeEnabled();
+    await expect.element(screen.getByTestId("decision-rationale-input-dec:2")).toHaveFocus();
+    fill.current?.("More space");
+    await expect.element(list).not.toBeChecked();
+    await expect.element(fix).toBeDisabled();
+    await screen.rerender(
+      place(
+        { ...decision, sendBack: { ...sendBack, tickets: sendBack.tickets.slice(0, 1) } },
+        onDecide,
+        { fillCorrection: fill },
+      ),
+    );
+    await expect.element(screen.getByRole("radio", { name: "Heading" })).toBeChecked();
+    await userEvent.click(fix);
+    expect(onDecide).toHaveBeenCalledWith(
+      expect.objectContaining({ correction: { candidateId: "build", ticketId: "a" } }),
+    );
+  });
+
+  it("offers two buttons, and explains Stop here beside it once sending back is chosen", async () => {
+    const onDecide = vi.fn();
+    const decision = {
+      ...openDecision,
+      approvalNoteOptional: true,
+      sendBack: { ...sendBack, tickets: [] },
+    };
+    await using screen = await render(place(decision, onDecide));
+    const names = () =>
+      [...screen.container.querySelectorAll("button")]
+        .filter((button) => button.checkVisibility())
+        .map((button) => button.textContent);
+    expect(names()).toEqual(["Approve this build", "Send back"]);
+    const sendBackButton = screen.getByRole("button", { name: "Send back", exact: true });
+    await userEvent.click(sendBackButton);
+    await expect.element(sendBackButton).toHaveAttribute("aria-expanded", "true");
+    const note = screen.getByTestId("decision-rationale-input-dec:2");
+    await expect.element(note).toHaveFocus();
+    const stop = screen.getByRole("button", { name: "Stop here" });
+    await expect.element(stop).toBeDisabled();
+    await expect
+      .element(stop)
+      .toHaveAccessibleDescription(/Nothing is added to your project and no new build starts/);
+    await userEvent.fill(note, "The heading is too small");
+    // The note is for the builder, so approving shows it first instead of recording it unseen.
+    await userEvent.click(screen.getByRole("button", { name: "Approve this build" }));
+    expect(onDecide).not.toHaveBeenCalled();
+    expect(names()).toEqual(["Approve this build", "Send back", "Approve with this note"]);
+    await userEvent.click(sendBackButton);
+    await userEvent.click(stop);
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "reject", rationale: "The heading is too small" }),
+    );
+  });
+
+  it("asks for the note first when approving needs one", async () => {
+    const onDecide = vi.fn();
+    await using screen = await render(place({ ...openDecision, sendBack }, onDecide));
+    await userEvent.click(screen.getByRole("button", { name: "Approve this build" }));
+    const confirm = screen.getByRole("button", { name: "Approve with this note" });
+    await expect.element(confirm).toBeDisabled();
+    await expect.element(confirm).toHaveAccessibleDescription("Write a short note first.");
+    await userEvent.keyboard("Looks right");
+    await userEvent.click(confirm);
+    expect(onDecide).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ action: "approve", rationale: "Looks right" }),
+    );
   });
 });

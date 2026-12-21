@@ -17,6 +17,8 @@ import {
   FactoryExecutionError,
   FactorySnapshotError,
   isChatReleaseDecisionId,
+  isPersonLook,
+  parsePersonLook,
   meetsGateRole,
   type PreviewCardId,
   type ProjectId,
@@ -29,6 +31,8 @@ import {
   remoteProofText,
   checkReportedProof,
   matchesAcceptedChecks,
+  pageCheckReport,
+  personLookText,
   requestProgressText,
 } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
@@ -48,6 +52,7 @@ import {
   recordedReason,
 } from "../decisions/DecisionRecordDrawer";
 import { decideFactoryDecision, factoryDecisionEnvironment } from "../decisions/decisionRpc";
+import { memberDisplayName } from "../org/memberName";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
 import { ProjectCheckDetail } from "../execution/ProjectCheckResults";
@@ -106,6 +111,8 @@ export interface FactoryB2PanelsProps {
   readonly reviewOpen?: boolean;
   readonly runId?: FactoryRunId | null;
   readonly projectId?: ProjectId | null;
+  /** The request in the person's own words. */
+  readonly request?: string | null | undefined;
   readonly onRequestRevision?: (context: PreviewRevisionContext, prefix: string) => void;
   readonly renderScreenshotAnnotator?: (
     artifact: VerificationArtifact,
@@ -120,6 +127,15 @@ export interface FactoryB2PanelsProps {
  * `AmbientSnapshotsStrip`, and `DecisionRecordDrawer` to the Wave 0 WS RPCs and pre-populates
  * the existing `FactoryComposerSlot` draft when the PM clicks "Request revision".
  */
+/** A ticket reads "[web] words: checks". A check is titled with the person's own words. */
+const requested = (
+  ticket: string | null | undefined,
+  checks: ReadonlyArray<{ readonly title: string }> | undefined,
+) => {
+  const text = ticket?.replace(/^\[(?:(?:web|ios|android)(?:, )?)+\] /, "");
+  return checks?.find(({ title }) => title.trim() && text?.startsWith(`${title}: `))?.title ?? text;
+};
+
 export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const gt = useGT();
   const m = useMessages();
@@ -138,9 +154,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const revisionContext = useRef<{ key: string; prefix: string } | null>(null);
   const waiverRequests = useRef(new Map<string, CommandId>());
-  const fillCorrection = useRef<
-    ((decision: DecisionRecordView, note: string, ticket?: string) => void) | null
-  >(null);
+  const fillCorrection = useRef<((note: string, ticket?: string) => void) | null>(null);
   const lastDecision = useRef<{ key: string; commandId: CommandId } | null>(null);
 
   const localHost = useAtomValue(clientHostEnvironmentAtom(environmentId));
@@ -403,9 +417,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     reportQuery.data.acceptance.runId === effectiveRunId
       ? reportQuery.data
       : null;
-  const recorded =
-    source &&
-    checkReportedProof(source, artifactsQuery.error ? [] : artifactsQuery.data?.artifacts);
   const proofUnavailable = (
     run: string,
     revision: number,
@@ -438,10 +449,27 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     candidate.status === "committed" &&
     !["budget_exceeded", "superseded"].includes(correlation.status);
   const stoppedCandidate = readOnly && boundCandidate;
+  const boundJudgment = boundCandidate ? candidates.data?.projectJudgment : undefined;
+  const look = !!boundJudgment && isPersonLook(boundJudgment);
+  const lookPassed = look && job === "project_checks_passed";
+  const lookStatus = personLookText(
+    boundJudgment?.confirmed ? { judgedBy: boundJudgment.confirmed.actor } : {},
+    gt,
+    (id) => {
+      const member = projectAccess.data?.members.find(({ actorId }) => actorId === id);
+      return member && memberDisplayName(member);
+    },
+  );
+  const recorded =
+    source &&
+    checkReportedProof(
+      lookPassed ? pageCheckReport(source) : source,
+      artifactsQuery.error ? [] : artifactsQuery.data?.artifacts,
+    );
   const verifiedReport =
     (currentCandidate || stoppedCandidate) &&
     correlation.intentRevision === recorded?.acceptance.intentRevision &&
-    candidates.data?.verification?.status === "verified" &&
+    (job === "verified" || lookPassed) &&
     recorded?.verdicts.every(
       (record) =>
         record.attemptId === candidate.attemptId &&
@@ -486,7 +514,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             op.projectId === projectId &&
             op.requestId === requestId &&
             op.runId === candidate.runId &&
-            op.verification === "verified" &&
+            (op.verification === "verified" || !!op.personLook) &&
             (!op.comparisonCandidateId || op.comparisonCandidateId === candidate.candidateId),
         )
       : undefined;
@@ -559,7 +587,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const awaitingDecision =
     currentReview &&
     currentCandidate &&
-    job === "verified" &&
+    (job === "verified" || lookPassed) &&
     correlation.status === "waiting_approval" &&
     !decisions.some(
       (d) =>
@@ -803,18 +831,25 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
   const checked = answers.key === judgmentKey ? answers.ids : [];
   const projectPassed =
     job === "project_checks_passed" &&
-    !!judgment?.commands.length &&
-    judgment.commands.every((command) => command.status === "passed");
+    !!judgment &&
+    (look ||
+      (judgment.commands.length > 0 &&
+        judgment.commands.every((command) => command.status === "passed")));
   const complete =
     projectPassed &&
     !!judgment?.criteria.length &&
     judgment.criteria.every((c) => checked.includes(c.id));
+  const tick = (id: string, on: boolean) =>
+    setAnswers({
+      key: judgmentKey,
+      ids: on ? [...checked, id] : checked.filter((value) => value !== id),
+    });
   const handleDecide = async (draft: DecisionActionDraft) => {
     const confirmation =
       draft.action === "approve" &&
       currentCandidate &&
       complete &&
-      draft.decisionId === chatReleaseDecisionId(candidate.runId)
+      (look || draft.decisionId === chatReleaseDecisionId(candidate.runId))
         ? { projectJudgment: { candidateId: candidate.candidateId, criterionIds: checked } }
         : {};
     const key = JSON.stringify([reviewerKey, draft, confirmation]);
@@ -886,6 +921,37 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       : checking || awaitingReplacement
         ? decisions.filter((d) => d.state !== "open" || !isChatReleaseDecisionId(d.decisionId))
         : decisions;
+  const approvableBuild = (decision: DecisionRecordView) => {
+    const namedRelease = isChatReleaseDecisionId(decision.decisionId);
+    return (
+      !!props.reviewOpen &&
+      !earlierSettings &&
+      !!verifiedReport &&
+      decision.project === projectId &&
+      decision.requestId === requestId &&
+      effectiveRunId !== null &&
+      (!decision.decisionId.startsWith("gate:") ||
+        decision.decisionId.startsWith(`gate:${effectiveRunId}:${decision.stepId.slice(5)}:`)) &&
+      (!namedRelease ||
+        (decision.decisionId === chatReleaseDecisionId(effectiveRunId) &&
+          (!look || (!!releaseOwner && String(decision.sourceThreadId) === String(requestId))))) &&
+      acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
+    );
+  };
+  const canTick = !!(
+    projectPassed &&
+    !judgment?.confirmed &&
+    canApprove &&
+    (look
+      ? visibleDecisions.some(
+          (d) =>
+            d.state === "open" &&
+            d.build !== null &&
+            d.permittedActions.includes("approve") &&
+            approvableBuild(d),
+        )
+      : releaseOwner)
+  );
   const drawer: DecisionRecordDrawerProps = {
     approvalNote: (decision) =>
       candidate &&
@@ -942,7 +1008,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       )
         return false;
       if (action === "reject") return true;
-      if (judgment)
+      if (judgment && !look)
         return !!(
           props.reviewOpen &&
           currentCandidate &&
@@ -958,16 +1024,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           decision.headRevision === candidate.headSha
         );
       return (
-        !!props.reviewOpen &&
-        !earlierSettings &&
-        !!verifiedReport &&
-        decision.project === projectId &&
-        decision.requestId === requestId &&
-        effectiveRunId !== null &&
-        (!decision.decisionId.startsWith("gate:") ||
-          decision.decisionId.startsWith(`gate:${effectiveRunId}:${decision.stepId.slice(5)}:`)) &&
-        (!namedRelease || decision.decisionId === chatReleaseDecisionId(effectiveRunId)) &&
-        acceptedBuild(decision.intentRevision, decision.headRevision, decision.build)
+        approvableBuild(decision) && (!look || complete || (!namedRelease && !!judgment?.confirmed))
       );
     },
     ...(!readOnly && (props.reviewOpen ? canApprove : canOperate)
@@ -984,7 +1041,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         )
       : undefined;
   const askForFix = target
-    ? (note: string, ticket?: string) => fillCorrection.current?.(target, note, ticket)
+    ? (note: string, ticket?: string) => fillCorrection.current?.(note, ticket)
     : undefined;
 
   // A previous pass can outlive its candidate in the report cache. Keep the decision inputs unchanged.
@@ -1010,18 +1067,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
     (v) => v.verdict === "fail" || v.verdict === "blocked",
   );
   const reviews = currentCandidate ? candidates.data?.secondReviews : undefined;
-  const withOpinion =
-    (content: ReactNode | ((approved: boolean) => ReactNode)) => (approved: boolean) => {
-      const checks = typeof content === "function" ? content(approved) : content;
-      return reviews ? (
-        <>
-          {checks}
-          <SecondReview reviews={reviews} />
-        </>
-      ) : (
-        checks
-      );
-    };
   const trialCard =
     currentReview &&
     verifiedReport &&
@@ -1055,7 +1100,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
       {...(canReconcile && reconcileAllowed ? { onReconcile: handleReconcile } : {})}
     />
   );
-  const renderEvidence = (approved = false) => (
+  const alerts = (
     <>
       {previewsQuery.error ? (
         <div role="alert" className="flex flex-wrap items-center gap-2 text-xs">
@@ -1066,8 +1111,6 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             onClick={() => previewsQuery.refresh()}
           >{gt`Retry`}</Button>
         </div>
-      ) : !readOnly && otherCards.length > 0 ? (
-        renderPreviews(otherCards)
       ) : null}
 
       {evidenceFailure ? (
@@ -1081,7 +1124,44 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           >{gt`Retry`}</Button>
         </div>
       ) : null}
-
+    </>
+  );
+  const otherPreviews =
+    !previewsQuery.error && !readOnly && otherCards.length > 0 ? renderPreviews(otherCards) : null;
+  const showsReport =
+    shownReport !== null &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !temporary &&
+    (!readOnly || stoppedCandidate) &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate) &&
+    progress !== "startFailed" &&
+    progress !== "rebuild" &&
+    !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
+    (!updating ||
+      (progress !== null &&
+        !shownReport.acceptance.accepted &&
+        (previousFailure ||
+          (shownReport.accounting.blocked > 0 &&
+            shownReport.verdicts.length < shownReport.criteria.length))));
+  const showsArtifacts =
+    artifacts.length > 0 &&
+    !wrongRun &&
+    !sentBack &&
+    !awaitingReplacement &&
+    !(replaced.length && !currentCandidate && !stoppedCandidate);
+  const captures =
+    snapshots !== null ? (
+      <AmbientSnapshotsStrip
+        key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
+        snapshots={snapshots.snapshots}
+        usage={snapshots.usage}
+        config={snapshots.config}
+        {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
+      />
+    ) : null;
+  const renderEvidence = (approved = false) => (
+    <>
       {earlierReviews.map((decision) => {
         const earlier = history.error
           ? []
@@ -1107,21 +1187,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           </details>
         );
       })}
-      {shownReport !== null &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !temporary &&
-      (!readOnly || stoppedCandidate) &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) &&
-      progress !== "startFailed" &&
-      progress !== "rebuild" &&
-      !(projectId && !verifiedReport && shownReport.acceptance.accepted) &&
-      (!updating ||
-        (progress !== null &&
-          !shownReport.acceptance.accepted &&
-          (previousFailure ||
-            (shownReport.accounting.blocked > 0 &&
-              shownReport.verdicts.length < shownReport.criteria.length)))) ? (
+      {showsReport ? (
         <VerdictSummaryTable
           earlierSettings={earlierSettings && !approved}
           waitsForCheck={waitsForCheck}
@@ -1132,6 +1198,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           verdicts={shownReport.verdicts}
           accounting={shownReport.accounting}
           acceptance={shownReport.acceptance}
+          lookStatus={lookPassed ? lookStatus : undefined}
           canGrantException={!readOnly && (props.reviewOpen ? canApprove : canOperate)}
           waiverStatus={(criterionId) => waiverFor(criterionId).status}
           onRequestWaiver={handleRequestWaiver}
@@ -1140,11 +1207,7 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : null}
 
-      {artifacts.length > 0 &&
-      !wrongRun &&
-      !sentBack &&
-      !awaitingReplacement &&
-      !(replaced.length && !currentCandidate && !stoppedCandidate) ? (
+      {showsArtifacts ? (
         <VerificationArtifactViewer
           key={`artifacts:${reviewerKey}`}
           artifacts={artifacts}
@@ -1174,18 +1237,30 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
             : {})}
         />
       ) : null}
-
-      {snapshots !== null ? (
-        <AmbientSnapshotsStrip
-          key={JSON.stringify(["snapshots", reviewerKey, effectiveRunId])}
-          snapshots={snapshots.snapshots}
-          usage={snapshots.usage}
-          config={snapshots.config}
-          {...(!readOnly && canManageCapture ? { onToggleCapture: handleToggleSnapshots } : {})}
-        />
-      ) : null}
     </>
   );
+
+  // The review shows proof on request; a failed or blocked check opens it.
+  const renderCheckDetails = (approved = false, open = false) =>
+    showsReport || showsArtifacts || earlierReviews.length > 0 || captures ? (
+      <details
+        open={open || (!approved && showsReport && previousFailure)}
+        data-testid="check-details"
+        className="text-xs"
+      >
+        <summary className="cursor-pointer font-medium">{gt`Check details`}</summary>
+        <div className="space-y-2 pt-2">
+          {renderEvidence(approved)}
+          {captures && (
+            <details>
+              <summary className="cursor-pointer text-muted-foreground">{gt`Screen captures from the build`}</summary>
+              {captures}
+            </details>
+          )}
+        </div>
+      </details>
+    ) : null;
+  const opinion = reviews && <SecondReview reviews={reviews} />;
 
   return (
     <div
@@ -1226,7 +1301,9 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               >{gt`Refresh`}</Button>
             </div>
           )}
-          {renderEvidence()}
+          {alerts}
+          {renderCheckDetails()}
+          {otherPreviews}
           {!waiting && visibleDecisions.length > 0 && (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           )}
@@ -1240,7 +1317,13 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
           environmentId={environmentId}
           projectId={projectId}
           requestId={requestId}
-          drawer={{ ...drawer, fillCorrection }}
+          request={requested(props.request, judgment?.criteria ?? report?.criteria)}
+          drawer={drawer}
+          fillCorrection={fillCorrection}
+          waived={report?.acceptance.accepted ? report.accounting.excepted : 0}
+          alerts={alerts}
+          previews={otherPreviews}
+          opinion={opinion}
           visibleDecisions={visibleDecisions}
           tryBuild={
             !readOnly &&
@@ -1261,8 +1344,8 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
               />
             ) : null
           }
-          evidence={withOpinion(
-            judgment ? (
+          renderEvidence={(approved, open) =>
+            judgment && !look ? (
               <section
                 className="space-y-3 rounded-lg border bg-background p-3 text-sm wrap-anywhere"
                 aria-label={gt`Project checks`}
@@ -1312,50 +1395,74 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
                     )}
                   </details>
                 )}
-                {judgment.confirmed ? (
-                  <p>
-                    {gt`A person judged each criterion.`} · <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
-                    {new Date(judgment.confirmed.atMs).toLocaleString()}
-                  </p>
-                ) : (
-                  projectPassed && (
-                    <p className="font-medium">{gt`Review the change and confirm each result before approving.`}</p>
-                  )
-                )}
-                {judgment.criteria.map(({ id, title, expectation }) => (
-                  <label key={id} className="flex items-start gap-2 border-t pt-2">
-                    {projectPassed && !judgment.confirmed && canApprove && releaseOwner && (
-                      <input
-                        type="checkbox"
-                        checked={checked.includes(id)}
-                        onChange={(event) =>
-                          setAnswers({
-                            key: judgmentKey,
-                            ids: event.target.checked
-                              ? [...checked, id]
-                              : checked.filter((value) => value !== id),
-                          })
-                        }
-                      />
-                    )}
-                    <span>
-                      <strong>{title}</strong> ·{" "}
-                      <span>
-                        {judgment.confirmed
-                          ? gt`Confirmed`
-                          : projectPassed && checked.includes(id)
-                            ? gt`Confirmed by you`
-                            : gt`Not checked`}
-                      </span>
-                      <span className="block">{expectation}</span>
-                    </span>
-                  </label>
-                ))}
               </section>
             ) : (
-              renderEvidence
-            ),
-          )}
+              renderCheckDetails(approved, open)
+            )
+          }
+          lookStatus={lookStatus}
+          canTick={canTick}
+          confirmations={
+            look
+              ? lookPassed && (
+                  <div className="space-y-2">
+                    {canTick && (
+                      <p className="font-medium">{gt`Look at this build and tick what you see. Then you can approve it.`}</p>
+                    )}
+                    {boundJudgment.criteria.map(({ id, expectation }) => (
+                      <label key={id} className="flex items-start gap-2">
+                        {canTick && (
+                          <input
+                            type="checkbox"
+                            className="mt-1"
+                            checked={checked.includes(id)}
+                            onChange={(event) => tick(id, event.target.checked)}
+                          />
+                        )}
+                        <span dir="auto">{parsePersonLook(expectation) ?? expectation}</span>
+                      </label>
+                    ))}
+                    {boundJudgment.confirmed && (
+                      <p>
+                        {lookStatus} · {new Date(boundJudgment.confirmed.atMs).toLocaleString()}
+                      </p>
+                    )}
+                  </div>
+                )
+              : judgment && (
+                  <>
+                    {judgment.confirmed && (
+                      <p>
+                        {gt`A person judged each criterion.`} ·{" "}
+                        <bdi>{judgment.confirmed.actor}</bdi> ·{" "}
+                        {new Date(judgment.confirmed.atMs).toLocaleString()}
+                      </p>
+                    )}
+                    {judgment.criteria.map(({ id, title, expectation }) => (
+                      <label key={id} className="flex items-start gap-2 border-t pt-2">
+                        {canTick && (
+                          <input
+                            type="checkbox"
+                            checked={checked.includes(id)}
+                            onChange={(event) => tick(id, event.target.checked)}
+                          />
+                        )}
+                        <span>
+                          <strong>{title}</strong> ·{" "}
+                          <span>
+                            {judgment.confirmed
+                              ? gt`Confirmed`
+                              : projectPassed && checked.includes(id)
+                                ? gt`Confirmed by you`
+                                : gt`Not checked`}
+                          </span>
+                          <span className="block">{expectation}</span>
+                        </span>
+                      </label>
+                    ))}
+                  </>
+                )
+          }
           readOnly={readOnly}
           building={building}
           progress={progress}
@@ -1449,7 +1556,10 @@ export function FactoryB2Panels(props: FactoryB2PanelsProps) {
         />
       ) : (
         <>
+          {otherPreviews}
+          {alerts}
           {renderEvidence()}
+          {captures}
           {visibleDecisions.length ? (
             <DecisionRecordDrawer key={reviewerKey} {...drawer} decisions={visibleDecisions} />
           ) : null}

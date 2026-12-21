@@ -15,6 +15,7 @@ import {
   type FactoryEvidenceListArtifactsResult,
   type FactoryEvidenceOpenWaiverDecisionInput,
   type FactoryEvidenceOpenWaiverDecisionResult,
+  LOOK_WAITS,
   parsePersonLook,
   ProjectId,
   type SteeringAuthorId,
@@ -39,7 +40,6 @@ import type { B2RpcSession } from "../verification/VerificationGateways.ts";
 import { VerdictPort, type VerdictPortError } from "./verdicts/VerdictPort.ts";
 import { ProjectRolePort } from "../roles/ProjectRolePort.ts";
 import { ExecutionLedgerStore } from "../execution/ExecutionLedgerStore.ts";
-import { LOOK_WAITS } from "../execution/PersonLook.ts";
 import { readProjectJudgment } from "../execution/ProjectJudgment.ts";
 import { hasGateRole } from "../roles/GatePolicy.ts";
 import { currentVerifiedPreview } from "../preview/CandidatePreviewTurn.ts";

@@ -1,15 +1,21 @@
-import { earlierChecksPassedText, remoteProofText } from "@t3tools/shared/factoryInbox";
+import {
+  earlierChecksPassedText,
+  personLookText,
+  remoteProofText,
+} from "@t3tools/shared/factoryInbox";
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
-import type {
-  FactoryWorkItemOperation,
-  CriterionId,
-  CriterionSpec,
-  CriterionVerdict,
-  RunAcceptance,
-  SuiteAccounting,
-  VerdictRecord,
+import {
+  LOOK_WAITS,
+  parsePersonLook,
+  type FactoryWorkItemOperation,
+  type CriterionId,
+  type CriterionSpec,
+  type CriterionVerdict,
+  type RunAcceptance,
+  type SuiteAccounting,
+  type VerdictRecord,
 } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import { useState } from "react";
@@ -35,6 +41,8 @@ export interface VerdictSummaryTableProps {
   readonly verdicts: ReadonlyArray<VerdictRecord>;
   readonly accounting: SuiteAccounting;
   readonly acceptance: RunAcceptance;
+  /** What a person said about a build whose page opened, with their name when it is known. */
+  readonly lookStatus?: string | undefined;
   readonly canGrantException?: boolean;
   readonly waiverStatus?: (
     criterionId: CriterionId,
@@ -173,6 +181,21 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         props.progress === "building" ||
         props.progress === "resuming") &&
       (accounting.failed > 0 || blocked > 0));
+  // The page check never answers what a person was asked to look for.
+  const looks =
+    criteria.length > 0 && criteria.every((c) => parsePersonLook(c.expectationText) !== null);
+  const lookWaits =
+    acceptance.blockingReasons.length === 1 && acceptance.blockingReasons[0] === LOOK_WAITS;
+  const lookStatus =
+    props.lookStatus ??
+    (acceptance.accepted
+      ? gt`Judged by a person`
+      : lookWaits
+        ? personLookText({}, gt)
+        : accounting.failed > 0
+          ? gt`A check failed.`
+          : gt`The page check has no valid result.`);
+  const judged = looks && acceptance.accepted && lookStatus !== personLookText({}, gt);
   const handleSubmitWaiver = async (criterionId: CriterionId) => {
     const trimmedRationale = rationale.trim();
     if (trimmedRationale.length === 0 || !onGrantException) return;
@@ -212,7 +235,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         <div
           data-testid="verdict-acceptance-banner"
           className={`rounded-md border px-3 py-2 ${
-            props.earlierSettings || (props.waitsForCheck && acceptance.accepted)
+            props.earlierSettings ||
+            (props.waitsForCheck && acceptance.accepted) ||
+            (looks && (lookWaits || (acceptance.accepted && !judged)))
               ? "border-border bg-muted text-muted-foreground"
               : acceptance.accepted
                 ? "border-success/35 bg-success/10 text-success"
@@ -224,13 +249,15 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
               {previous && <>{gt`Earlier result`} · </>}
               {props.earlierSettings
                 ? gt`Check settings changed since this result. Verify again before approving.`
-                : !acceptance.accepted
-                  ? gt`Not all checks passed`
-                  : accounting.excepted > 0
-                    ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
-                    : props.waitsForCheck
-                      ? earlierChecksPassedText(gt)
-                      : gt`Checks passed`}
+                : looks
+                  ? lookStatus
+                  : !acceptance.accepted
+                    ? gt`Not all checks passed`
+                    : accounting.excepted > 0
+                      ? gt`Checks passed, ${{ waived: accounting.excepted }} waived`
+                      : props.waitsForCheck
+                        ? earlierChecksPassedText(gt)
+                        : gt`Checks passed`}
             </span>
             <TechnicalDetails>
               <span className="text-2xs opacity-85">
@@ -239,7 +266,9 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
             </TechnicalDetails>
           </div>
           {location && <p>{location}</p>}
-          {!acceptance.accepted && acceptance.blockingReasons.length > 0 ? (
+          {!acceptance.accepted &&
+          acceptance.blockingReasons.length > 0 &&
+          !(looks && lookWaits) ? (
             <details className="mt-1">
               <summary className="cursor-pointer">{gt`View verification details`}</summary>
               <ul className="mt-1 list-disc space-y-0.5 ps-4 text-2xs">
@@ -252,35 +281,37 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
         </div>
       )}
 
-      <div
-        data-testid="verdict-suite-accounting"
-        className="flex flex-wrap gap-2 text-2xs text-muted-foreground"
-      >
-        <span className="rounded border border-border px-2 py-0.5">
-          {gt`Total: ${{ count: accounting.total }}`}
-        </span>
-        <span className="rounded border border-border px-2 py-0.5">
-          {gt`Executed: ${{ count: accounting.executed }}`}
-        </span>
-        <span
-          className={
-            props.earlierSettings
-              ? "rounded border border-border px-2 py-0.5"
-              : "rounded border border-success/30 px-2 py-0.5 text-success"
-          }
+      {!looks && (
+        <div
+          data-testid="verdict-suite-accounting"
+          className="flex flex-wrap gap-2 text-2xs text-muted-foreground"
         >
-          {gt`Passed: ${{ count: accounting.passed }}`}
-        </span>
-        <span className="rounded border border-destructive/30 px-2 py-0.5 text-destructive">
-          {gt`Failed: ${{ count: accounting.failed }}`}
-        </span>
-        <span className="rounded border border-warning/35 px-2 py-0.5 text-warning-foreground">
-          {gt`Blocked: ${{ count: blocked }}`}
-        </span>
-        <span className="rounded border border-info/30 px-2 py-0.5 text-info">
-          {gt`Excepted: ${{ count: accounting.excepted }}`}
-        </span>
-      </div>
+          <span className="rounded border border-border px-2 py-0.5">
+            {gt`Total: ${{ count: accounting.total }}`}
+          </span>
+          <span className="rounded border border-border px-2 py-0.5">
+            {gt`Executed: ${{ count: accounting.executed }}`}
+          </span>
+          <span
+            className={
+              props.earlierSettings
+                ? "rounded border border-border px-2 py-0.5"
+                : "rounded border border-success/30 px-2 py-0.5 text-success"
+            }
+          >
+            {gt`Passed: ${{ count: accounting.passed }}`}
+          </span>
+          <span className="rounded border border-destructive/30 px-2 py-0.5 text-destructive">
+            {gt`Failed: ${{ count: accounting.failed }}`}
+          </span>
+          <span className="rounded border border-warning/35 px-2 py-0.5 text-warning-foreground">
+            {gt`Blocked: ${{ count: blocked }}`}
+          </span>
+          <span className="rounded border border-info/30 px-2 py-0.5 text-info">
+            {gt`Excepted: ${{ count: accounting.excepted }}`}
+          </span>
+        </div>
+      )}
 
       {criteria.length === 0 ? (
         <p className="text-muted-foreground">
@@ -324,7 +355,7 @@ function RunVerdicts(props: VerdictSummaryTableProps) {
                         data-testid={`verdict-badge-${criterion.criterionId}`}
                         className="text-muted-foreground"
                       >{gt`Not checked yet`}</span>
-                    ) : (
+                    ) : looks && effectiveVerdict === "pass" ? null : (
                       <span
                         data-testid={`verdict-badge-${criterion.criterionId}`}
                         className={`inline-flex items-center rounded border px-1.5 py-0.5 font-mono text-2xs font-medium uppercase ${props.earlierSettings ? "border-border text-muted-foreground" : verdictBadgeClass(effectiveVerdict)}`}

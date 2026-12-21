@@ -8,6 +8,8 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+  LOOK_WAITS,
+  lookSentence,
   SteeringAuthorId,
   SteeringDecisionId,
   TrimmedNonEmptyString,
@@ -43,6 +45,77 @@ const makeCriterion = (id: string, title: string, platform: "web" | "ios"): Crit
 });
 
 describe("VerdictSummaryTable (B2-3)", () => {
+  it.each([
+    ["waits for a person", "pass", false, [LOOK_WAITS], undefined, LOOK_WAITS],
+    ["was judged by name", "pass", true, [], "Judged by Ada", "Judged by Ada"],
+    ["was judged", "pass", true, [], undefined, "Judged by a person"],
+    ["has a page that failed", "fail", false, ["c:look failed"], undefined, "A check failed."],
+    [
+      "lost its proof",
+      "blocked",
+      false,
+      ["proof"],
+      undefined,
+      "The page check has no valid result.",
+    ],
+  ] as const)(
+    "never says that checks passed for a build a person judges (%s)",
+    async (_name, verdict, accepted, blockingReasons, lookStatus, words) => {
+      const criterion = {
+        ...makeCriterion("c:look", "Button", "web"),
+        expectationText: TrimmedNonEmptyString.make(lookSentence + "The button is green"),
+      };
+      const accounting = {
+        total: 1,
+        executed: 1,
+        passed: verdict === "pass" ? 1 : 0,
+        failed: verdict === "fail" ? 1 : 0,
+        blocked: verdict === "blocked" ? 1 : 0,
+        excepted: 0,
+      };
+      await using screen = await render(
+        <VerdictSummaryTable
+          criteria={[criterion]}
+          verdicts={[
+            {
+              verdictId: VerdictId.make("v:look"),
+              criterionId: criterion.criterionId,
+              requestId,
+              runId,
+              attemptId,
+              intentRevision: rev,
+              pluginName: TrimmedNonEmptyString.make("factory.verifier.web"),
+              pluginVersion: TrimmedNonEmptyString.make("1.0.0"),
+              verdict,
+              valid: true,
+              invalidatedAtMs: null,
+              executed: true,
+              expectedSummary: "",
+              observedSummary: "The page opened",
+              artifactIds: [ArtifactId.make("art:1")],
+              blockedCause: null,
+              recordedAtMs: 1,
+            } as unknown as VerdictRecord,
+          ]}
+          accounting={accounting}
+          acceptance={{
+            requestId,
+            runId,
+            intentRevision: rev,
+            accepted,
+            accounting,
+            blockingReasons,
+          }}
+          lookStatus={lookStatus}
+        />,
+      );
+      await expect
+        .element(screen.getByTestId("verdict-acceptance-banner").getByText(words, { exact: true }))
+        .toBeVisible();
+      expect(screen.container.textContent).not.toMatch(/checks passed|Passed:/i);
+      expect(screen.getByTestId("verdict-badge-c:look").query() === null).toBe(verdict === "pass");
+    },
+  );
   it.each(["queued", "building", "resuming", "checking", "revising", "finished"] as const)(
     "distinguishes an unrecorded result while %s from a final missing result",
     async (progress) => {

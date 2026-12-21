@@ -2,6 +2,7 @@ import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
   projectCommand,
+  parsePersonLook,
   projectScripts,
   FactoryRequestId,
   FactoryRunId,
@@ -14,6 +15,7 @@ import {
   type ProjectId,
 } from "@t3tools/contracts";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import { pageCheckReport } from "@t3tools/shared/factoryInbox";
 import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
@@ -121,7 +123,8 @@ function OpenBuild({
     if (!firstPlatform) return null;
     const proof =
       !report.error &&
-      report.data?.acceptance.accepted &&
+      report.data &&
+      pageCheckReport(report.data).acceptance.accepted &&
       report.data.acceptance.runId === runId &&
       report.data.acceptance.requestId === requestId
         ? [
@@ -233,7 +236,7 @@ export function TryBuild({
       environmentId={environmentId}
       operation={operation}
       refresh={query.refresh}
-      criteria={criteria}
+      criteria={criteria.filter((c) => parsePersonLook(c.expectationText) === null)}
     >
       {[...new Set(criteria.map((c) => c.platform))].map((platform, index) => (
         <OpenBuild
@@ -312,7 +315,9 @@ function Checklist({
           <Button size="compact" variant="outline" onClick={refresh}>{gt`Refresh`}</Button>
         </div>
       )}
-      <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
+      {criteria.length > 0 && (
+        <p className="text-xs text-muted-foreground">{gt`These marks are just for you. They don’t approve the build or change verification.`}</p>
+      )}
       <ol className="list-decimal space-y-3 pl-5">
         {criteria.map(({ criterionId: id, expectationText, scopeStepIds }) => {
           const comparison = comparisonFor(operation, id);

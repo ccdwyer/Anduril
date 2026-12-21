@@ -1,5 +1,6 @@
 import {
   FactoryNeedsYou,
+  LOOK_WAITS,
   type DecisionRecordView,
   type FactoryEvidenceGetRunReportResult,
   type VerificationArtifact,
@@ -147,6 +148,14 @@ export function checkReportedProof(
     ),
   };
   return { ...report, verdicts, accounting };
+}
+
+/** The report as its page check left it, once a person's look is all that is still missing. */
+export function pageCheckReport(report: FactoryEvidenceGetRunReportResult) {
+  const { blockingReasons } = report.acceptance;
+  return blockingReasons.length === 1 && blockingReasons[0] === LOOK_WAITS
+    ? { ...report, acceptance: { ...report.acceptance, accepted: true, blockingReasons: [] } }
+    : report;
 }
 
 export function matchesAcceptedChecks({
@@ -1028,6 +1037,6 @@ export function reviewDecisionText(gt: Translate) {
     stop: gt`Stop here`,
     approve: gt`Approve this build`,
     cost: gt`Send back starts another build with your note. Checks run again and you’ll review the result. Cost is unknown and counts toward this request’s budget.`,
-    end: gt`Stop here ends this request without delivering the build or starting another one.`,
+    end: gt`Stop here ends this request. Nothing is added to your project and no new build starts.`,
   };
 }

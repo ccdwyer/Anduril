@@ -3,6 +3,7 @@ import {
   type FactoryLeaseFence,
   type LeaseId,
   LOCAL_COORDINATOR_WORKER_ID,
+  LOOK_WAITS,
   parsePersonLook,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -25,7 +26,6 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { ServerConfig } from "../../config.ts";
 import { projectPlan, commandName } from "../execution/ProjectJudgment.ts";
-import { LOOK_WAITS } from "../execution/PersonLook.ts";
 import { recoverChecks, nextCheck, runProjectCheck } from "./ProjectChecks.ts";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";

@@ -533,6 +533,8 @@ const sequencePrefix = "Web steps\n\n\n";
 // An older app or server cannot read this shape, so it refuses it instead of searching for the words.
 const lookPrefix = "Person looks\n\n\n";
 export const lookSentence = "The page opens without errors. A person looks for: ";
+/** The state of a website build whose page opened while the change itself waits for a person. */
+export const LOOK_WAITS = "The page opens without errors. Nobody has checked the change yet.";
 export const lookTextLimit = 256;
 const lookLine = (text: string) =>
   !!text &&

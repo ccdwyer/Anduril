@@ -1829,6 +1829,92 @@ it.effect.each(["approve_pr", "dec"] as const)(
     }).pipe(Effect.provide(proofLayer)),
 );
 
+it.effect.each(["ticked", "already judged"] as const)(
+  "refuses an earlier approval step of a website a person judges until it is %s",
+  (kind) => {
+    const roles = makeFakeProjectRoleStore();
+    roles.registerPrincipal({ subject: "user:owner", actorId: OWNER, displayName: "Owner" });
+    return Effect.gen(function* () {
+      const { sql, rpc, decisions, candidate, criterion, manifest, decisionId, projectId } =
+        yield* verifiedRelease(OWNER, Effect.void, "pm", "approve_pr", {
+          expectation: lookSentence + "The order button is green",
+        });
+      yield* roles.service.setRole({
+        projectId: ProjectId.make(projectId),
+        actorId: OWNER,
+        role: "owner",
+      });
+      yield* roles.service.bindRequestProject(REQUEST_ID, ProjectId.make(projectId));
+      yield* sql`CREATE TABLE factory_interpreter_runs(
+        run_id TEXT, project_id TEXT, current_node_id TEXT, pending_decision_id TEXT, status TEXT,
+        definition_snapshot_json TEXT)`;
+      yield* sql`INSERT INTO factory_interpreter_runs VALUES ('run:proof', ${projectId}, 'approve_pr',
+        ${decisionId}, 'waiting_approval',
+        ${JSON.stringify({
+          nodes: [
+            {
+              nodeId: "approve_pr",
+              kind: "approval_gate",
+              approvalGate: { gateId: "gate.approve_pr", requiredRole: "owner" },
+            },
+          ],
+        })})`;
+      yield* sql`UPDATE factory_candidate_jobs SET status='project_checks_passed'`;
+      const { candidateId } = candidate;
+      const criterionIds = [String(criterion.criterionId)];
+      const approve = (projectJudgment?: { candidateId: string; criterionIds: string[] }) =>
+        rpc.decide(
+          {
+            commandId: SteeringCommandId.make("cmd:earlier-look"),
+            decisionId,
+            action: "approve",
+            seenBinding: {
+              intentRevision: REV_0,
+              headRevision: TrimmedNonEmptyString.make(manifest.headSha),
+              build: TrimmedNonEmptyString.make(manifest.buildId),
+            },
+            ...(projectJudgment ? { projectJudgment } : {}),
+            rationale: "Looks right",
+            alternativesConsidered: [],
+          },
+          {
+            subject: "user:owner",
+            scopes: [AuthOrchestrationReadScope, AuthOrchestrationOperateScope],
+          },
+        );
+      const judge = (build: string) =>
+        sql`INSERT INTO factory_project_judgments(decision_id,candidate_id,actor,at_ms,criteria)
+          VALUES('gate:release',${build},${OWNER},1,${JSON.stringify(criterionIds)})`;
+      for (const tick of [
+        undefined,
+        { candidateId, criterionIds: [] },
+        { candidateId: "another-build", criterionIds },
+      ]) {
+        const refused = yield* Effect.flip(approve(tick));
+        assert.include(refused.message, "A person has to look at this build first.");
+      }
+      assert.strictEqual(
+        Option.getOrThrow(yield* decisions.getDecisionView(decisionId)).state,
+        "open",
+      );
+      if (kind === "already judged") yield* judge(candidateId);
+      const { decision } = yield* approve(
+        kind === "ticked" ? { candidateId, criterionIds } : undefined,
+      );
+      assert.strictEqual(decision.action, "approve");
+      // Only the release records the judgment, so this step alone never lets the build be delivered.
+      assert.lengthOf(
+        yield* sql`SELECT * FROM factory_project_judgments WHERE decision_id=${decisionId}`,
+        0,
+      );
+    }).pipe(
+      Effect.provide(
+        proofLayer.pipe(Layer.provideMerge(Layer.succeed(ProjectRolePort, roles.service))),
+      ),
+    );
+  },
+);
+
 const bindVerifier = (platform: "web" | "ios", preset: string, enabled: 0 | 1, atMs: number) =>
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
