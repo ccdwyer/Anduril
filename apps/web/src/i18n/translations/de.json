@@ -23645,6 +23645,8 @@
     ["action"],
     "“, um eine Änderung zu beschreiben und den Plan vor Arbeitsbeginn zu prüfen."
   ],
+  "644bbf6984efe5e2": "KI-Konto verbinden",
+  "2c8c9a1ce8afccb3": "Für neue Anfragen ist noch kein KI-Konto bereit.",
   "e1e1a83c18186492": "Für neue Anfragen ist kein Chatmodell verfügbar. Bitte den Serveradministrator, eines zu aktivieren.",
   "c452b16de2206e9c": "Diese Verbindung kann keine Chats starten. Bitte den Administrator um die Berechtigung zum Bedienen.",
   "892d27d03a414906": [

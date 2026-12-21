@@ -23706,6 +23706,8 @@
     ["action"],
     " » en haut pour décrire une modification et vérifier le plan avant le début du travail."
   ],
+  "644bbf6984efe5e2": "Connecter un compte d’IA",
+  "2c8c9a1ce8afccb3": "Aucun compte d’IA n’est prêt pour de nouvelles demandes.",
   "e1e1a83c18186492": "Aucun modèle de chat n’est disponible pour les nouvelles demandes. Demandez à l’administrateur du serveur d’en activer un.",
   "c452b16de2206e9c": "Cette connexion ne peut pas lancer de discussions. Demandez à l’administrateur l’autorisation d’opérer.",
   "892d27d03a414906": [

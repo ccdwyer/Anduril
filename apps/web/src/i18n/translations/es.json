@@ -23621,6 +23621,8 @@
     ["action"],
     "» arriba para describir un cambio y revisar el plan antes de iniciar el trabajo."
   ],
+  "644bbf6984efe5e2": "Conectar una cuenta de IA",
+  "2c8c9a1ce8afccb3": "No hay ninguna cuenta de IA lista para nuevas solicitudes.",
   "e1e1a83c18186492": "No hay ningún modelo de chat disponible para nuevas solicitudes. Pide al administrador del servidor que active uno.",
   "c452b16de2206e9c": "Esta conexión no puede iniciar chats. Pide al administrador permiso para operar.",
   "892d27d03a414906": [

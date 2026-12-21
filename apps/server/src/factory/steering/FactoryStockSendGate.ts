@@ -9,6 +9,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import type { AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
+import { STOCK_SEND_DEFERRED, STOCK_SEND_SETTLED, STOCK_SEND_STOPPED } from "./chatTurns.ts";
 import { FACTORY_FROZEN, readControlMode } from "./FactoryDrainControl.ts";
 import { makeRequestOf } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
@@ -42,17 +43,7 @@ const STOCK_SENDS = new Set([
 export const STOCK_SEND_REFUSED =
   "This thread belongs to a running factory request. Send corrections from the factory composer.";
 
-/** Shown to the client as is once a project owner settled the request. */
-const STOCK_SEND_SETTLED =
-  "This factory request was settled. A project owner can reopen it to continue.";
-
-/** Shown to the client as is while the request is deferred. */
-const STOCK_SEND_DEFERRED =
-  "This factory request is deferred. Send again once its time comes or someone resumes it.";
-
-/** Shown to the client as is while a person's Stop holds the thread's step (Fable 02:47 UTC). */
-export const STOCK_SEND_STOPPED =
-  "This step was stopped. Let it run again from the factory composer.";
+export { STOCK_SEND_STOPPED };
 
 /** Shown as is: only the Factory may start another turn on a step's thread, as one it prices. */
 export const FACTORY_STEP_ENDED =

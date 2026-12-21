@@ -2,10 +2,13 @@
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console -- a standalone CI check with no Effect runtime: it lists files with git and prints file:line hits
 // Fails when runtime code names one of upstream T3 Code's hosted services or keys. Anduril reads
 // every hosted endpoint from the environment (docs/self-hosting.md), so none may be built in.
+// Fails too when code writes out Anduril's own repository instead of reading appIdentity.ts.
 //
 //   node scripts/anduril/upstream-endpoints.ts
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
+
+import { APP_RELEASE_REPOSITORY } from "../../packages/contracts/src/appIdentity.ts";
 
 export interface Hit {
   readonly file: string;
@@ -22,9 +25,18 @@ export const UPSTREAM_PATTERNS: ReadonlyArray<RegExp> = [
   /\bpk_live_[A-Za-z0-9+/=]{8,}/,
 ];
 
+const namesOwnRepository = (line: string): boolean =>
+  line.toLowerCase().includes(APP_RELEASE_REPOSITORY.toLowerCase());
+
 const SCANNED_ROOTS = ["apps/", "packages/"];
 const SCANNED_EXTENSIONS =
   /\.(?:ts|tsx|mts|cts|js|jsx|mjs|cjs|kt|java|swift|m|mm|xml|entitlements|plist|html)$/;
+
+/** Shipped with the desktop app, outside the roots and extensions above. */
+const SCANNED_FILES: ReadonlySet<string> = new Set([
+  "scripts/build-desktop-artifact.ts",
+  "apps/desktop/gnome-extension/metadata.json",
+]);
 
 /** Not runtime code: site content, tests and their fixtures. */
 const EXCLUDED_PATHS: ReadonlyArray<RegExp> = [
@@ -40,7 +52,7 @@ const EXCLUDED_PATHS: ReadonlyArray<RegExp> = [
 ];
 
 /**
- * Lines that may name upstream, each with its reason. A line matches when its file is `file` and
+ * Lines that may name upstream or our own repository, each with its reason. A line matches when its file is `file` and
  * its text contains `text`. Keep this short: a new entry needs a reason a reviewer accepts.
  */
 export const ALLOWED: ReadonlyArray<{
@@ -74,18 +86,35 @@ export const ALLOWED: ReadonlyArray<{
     reason:
       "the t3.json schema's $id, shared with upstream project files; never fetched by Anduril",
   },
+  {
+    file: "packages/contracts/src/appIdentity.ts",
+    text: "export const APP_RELEASE_REPOSITORY =",
+    reason: "the one place our own repository is written down",
+  },
+  {
+    file: "apps/desktop/resources/linux/com.t3tools.t3code.metainfo.xml",
+    text: `https://github.com/${APP_RELEASE_REPOSITORY}`,
+    reason: "a static package file that cannot read a constant",
+  },
+  {
+    file: "apps/desktop/gnome-extension/metadata.json",
+    text: `https://github.com/${APP_RELEASE_REPOSITORY}`,
+    reason: "a static package file that cannot read a constant",
+  },
 ];
 
 export const isScannedPath = (file: string): boolean =>
-  SCANNED_ROOTS.some((root) => file.startsWith(root)) &&
-  SCANNED_EXTENSIONS.test(file) &&
-  !EXCLUDED_PATHS.some((pattern) => pattern.test(file));
+  SCANNED_FILES.has(file) ||
+  (SCANNED_ROOTS.some((root) => file.startsWith(root)) &&
+    SCANNED_EXTENSIONS.test(file) &&
+    !EXCLUDED_PATHS.some((pattern) => pattern.test(file)));
 
 export function scanText(file: string, text: string): Hit[] {
   const allowed = ALLOWED.filter((entry) => entry.file === file);
   const hits: Hit[] = [];
   text.split("\n").forEach((line, index) => {
-    if (!UPSTREAM_PATTERNS.some((pattern) => pattern.test(line))) return;
+    if (!namesOwnRepository(line) && !UPSTREAM_PATTERNS.some((pattern) => pattern.test(line)))
+      return;
     if (allowed.some((entry) => line.includes(entry.text))) return;
     hits.push({ file, line: index + 1, text: line.trim() });
   });
@@ -115,11 +144,13 @@ function main(): number {
   for (const hit of hits) console.log(`${hit.file}:${hit.line}: ${hit.text}`);
   if (hits.length > 0) {
     console.error(
-      `upstream-endpoints: ${hits.length} upstream hosted address or key(s) in runtime code. Read it from the environment instead (docs/self-hosting.md), or add a reasoned entry to ALLOWED.`,
+      `upstream-endpoints: ${hits.length} built-in address or key(s) in runtime code. Read an upstream one from the environment (docs/self-hosting.md) and our own repository from packages/contracts/src/appIdentity.ts, or add a reasoned entry to ALLOWED.`,
     );
     return 1;
   }
-  console.log("upstream-endpoints: no upstream hosted addresses or keys in runtime code.");
+  console.log(
+    "upstream-endpoints: no upstream hosted addresses or keys, or copies of our own, in runtime code.",
+  );
   return 0;
 }
 

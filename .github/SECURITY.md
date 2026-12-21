@@ -1,8 +1,11 @@
 # Security policy
 
-Report security vulnerabilities affecting T3 Code or T3 Tools-operated infrastructure to
-[security@t3.codes](mailto:security@t3.codes). Please do not disclose them publicly until we have had
-a reasonable opportunity to investigate and remediate them.
+Please do not describe a vulnerability in public before it is fixed.
 
-See the [full security policy](https://t3.codes/security-policy) for reporting details, scope,
-and safe harbor terms for good-faith research.
+1. Open this repository's **Security** tab. If it offers **Report a vulnerability**, use that. Only
+   the maintainers can read the report.
+2. If it does not, open an issue that says only that you have a security report. Leave out every
+   detail. A maintainer will arrange a private way to send it.
+
+Anduril is based on T3 Code. If the problem is also in unchanged T3 Code, report it to that project
+under [its security policy](https://t3.codes/security-policy).
