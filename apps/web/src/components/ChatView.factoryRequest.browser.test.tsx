@@ -257,12 +257,23 @@ it("keeps every control of a first request reachable and uncovered on a phone in
 
     // The organization's provider matrix is an owner tool, not part of the request.
     expect(document.querySelector('[data-testid="compat-matrix-table"]')).toBeNull();
-    // With no conversation yet, the Factory panel takes the room instead of leaving it empty.
-    const header = document.querySelector("[data-chat-header]")!.getBoundingClientRect();
-    expect(panel.getBoundingClientRect().top - header.bottom).toBeLessThan(80);
+    // Nothing to review yet, so a new request starts with only its own box and the way back.
+    const review = page.getByTestId("factory-review-build");
+    const tools = page.getByRole("button", { name: "Weitere Factory-Tools" });
+    await expect.element(tools).toHaveAttribute("aria-expanded", "false");
+    await expect.element(review).not.toBeVisible();
+    await expect.element(page.getByRole("link", { name: "Factory-Board" }).first()).toBeVisible();
 
     expect(unreachableControls(slot.element())).toEqual([]);
     await briefBox.fill(brief);
+    await userEvent.click(tools);
+    await expect.element(review).toBeVisible();
+    // With no conversation yet, the opened tools take the room instead of leaving it empty.
+    const header = document.querySelector("[data-chat-header]")!.getBoundingClientRect();
+    expect(panel.getBoundingClientRect().top - header.bottom).toBeLessThan(80);
+    await userEvent.click(tools);
+    await expect.element(review).not.toBeVisible();
+    await expect.element(briefBox).toHaveValue(brief);
     await userEvent.click(page.getByTestId("factory-ideation-start-btn"));
 
     const answer = page.getByTestId("question-input-visible-web-1");
@@ -289,10 +300,12 @@ it("keeps every control of a first request reachable and uncovered on a phone in
     expect(unreachableControls(slot.element())).toEqual([]);
     expect(unreachableControls(panel)).toEqual([]);
 
+    await userEvent.click(tools);
     // Opened on request, the matrix scrolls sideways in its own box rather than widening the panel.
     await userEvent.click(page.getByTestId("factory-compat-toggle"));
     await expect.element(page.getByTestId("compat-matrix-table")).toBeInTheDocument();
     expect(panel.scrollWidth).toBe(panel.clientWidth);
+    await userEvent.click(tools);
   } finally {
     await page.viewport(innerWidth, innerHeight);
   }
