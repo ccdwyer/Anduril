@@ -220,9 +220,10 @@ export const BOB_ENG = { subject: "subj-bob", scopes };
 export const MALLORY = { subject: "subj-mallory", scopes };
 export const MCP = { subject: MCP_CLIENT_SUBJECT, scopes };
 
-export const harness = () => {
+export const harness = () => harnessOn(NodeSqliteClient.layer({ filename: ":memory:" }));
+
+export const harnessOn = <E>(sqlite: Layer.Layer<SqlClient.SqlClient, E>) => {
   const transport = makeFixtureTransport();
-  const sqlite = NodeSqliteClient.layer({ filename: ":memory:" });
   const roles = ProjectRoleStore.layer.pipe(Layer.provideMerge(sqlite));
   const ledger = ExecutionLedgerStore.layerWith({ checkBuilds: false }).pipe(Layer.provide(sqlite));
   const outcomes = RunOutcomeLedger.layer.pipe(Layer.provide(sqlite));

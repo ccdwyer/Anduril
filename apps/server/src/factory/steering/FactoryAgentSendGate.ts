@@ -20,8 +20,8 @@ import * as BudgetTracker from "../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../org/budgets/RunOutcomeLedger.ts";
 import { isExecutionStopped } from "../execution/ExecutionLedgerStore.ts";
 import { readControlMode } from "./FactoryDrainControl.ts";
-import { LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
-import { makeIsDescendant, makeRequestOf } from "./requestMembership.ts";
+import { FACTORY_STEP_ENDED, LAUNCH_ON_REPLAY } from "./FactoryStockSendGate.ts";
+import { makeIsDescendant, makeRequestOf, type ThreadRequest } from "./requestMembership.ts";
 import { carriesHeader, HEADER_REFUSED } from "./SteeringDeliveredText.ts";
 import { factoryContinuationAttemptOf, isFactorySteerMessage } from "./SteeringMessageIds.ts";
 import { makeHeldThreadOf } from "./SteeringStopHolds.ts";
@@ -50,6 +50,7 @@ type Refusal =
   | "not_author"
   | "forged_header"
   | "step_stopped"
+  | "build_ended"
   | "schedule_running"
   | "request_settled"
   | "request_deferred";
@@ -66,6 +67,7 @@ const REFUSALS: Record<Refusal | "unrecorded", string> = {
   forged_header: HEADER_REFUSED,
   step_stopped:
     "A person stopped this step. Only a person can let it run again, from the factory composer.",
+  build_ended: FACTORY_STEP_ENDED,
   schedule_running:
     "This thread belongs to a running factory request, so a scheduled task cannot send to it.",
   request_settled:
@@ -298,9 +300,14 @@ export const layer = Layer.effect(
       command: DispatchedCommand,
       sender: string | null,
       target: string,
-      running: boolean,
+      request: Pick<ThreadRequest, "running" | "factoryStep">,
     ) {
       const queued = QUEUE_CHANGES[command.type];
+      if (command.type !== "queued-run.cancel" && request.factoryStep && !request.running) {
+        return (yield* heldThreadOf(target)) === null
+          ? ("build_ended" as const)
+          : ("step_stopped" as const);
+      }
       // A cancel starts no work, so freeze leaves it to the author check alone.
       if (command.type !== "queued-run.cancel" && (yield* readControlMode(sql)) === "freeze") {
         return "frozen" as const;
@@ -330,7 +337,8 @@ export const layer = Layer.effect(
       ) {
         return "not_author" as const;
       }
-      if (command.type === "queued-run.cancel" || !running || sender === target) return null;
+      if (command.type === "queued-run.cancel" || !request.running || sender === target)
+        return null;
       if (sender === null) return "outside_request" as const;
       if (yield* isDescendant(target, sender)) return null;
       const senderRequest = yield* requestOf(sender);
@@ -434,7 +442,7 @@ export const layer = Layer.effect(
       // Fable, 17:50 UTC: no agent text or answer may pass for a factory correction.
       const refusal = carriesHeader(command)
         ? ("forged_header" as const)
-        : yield* decide(command, sender, target, request.running);
+        : yield* decide(command, sender, target, request);
       if (replay.length > 0) return refusal;
       const revision = yield* revisions(request.requestId, sender, target);
       const subject = yield* subjectOf(command);
@@ -499,13 +507,15 @@ export const layer = Layer.effect(
       const reason =
         held !== null
           ? "step_stopped"
-          : pause !== null
-            ? (`request_${pause}` as const)
-            : request?.running
-              ? "request_running"
-              : request !== null && (yield* readControlMode(sql)) === "freeze"
-                ? "frozen"
-                : null;
+          : request?.factoryStep && !request.running
+            ? "build_ended"
+            : pause !== null
+              ? (`request_${pause}` as const)
+              : request?.running
+                ? "request_running"
+                : request !== null && (yield* readControlMode(sql)) === "freeze"
+                  ? "frozen"
+                  : null;
       if (reason === null) return null;
       const refusedAt = DateTime.formatIso(yield* DateTime.now);
       yield* sql`

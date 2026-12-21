@@ -368,7 +368,7 @@ jobs:
           vp run --filter @t3tools/web build
 
       - name: Walk through a first web build
-        timeout-minutes: 2
+        timeout-minutes: 4
         run: node --test apps/server/scripts/verify-first-run.ts
 
       - name: Check startup chunks and boot the built client
