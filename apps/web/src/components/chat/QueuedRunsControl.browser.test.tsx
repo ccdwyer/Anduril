@@ -304,6 +304,7 @@ it("shows model mentions in a queued message as chips", async () => {
   state.workflow = {
     activeRun: { id: "run:active" },
     canPromoteToSteer: false,
+    pausedUpdates: [],
     queuedRuns: [
       {
         run: { id: RunId.make("run:mention"), userMessageId: "message:mention" },

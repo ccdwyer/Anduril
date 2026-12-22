@@ -75,6 +75,7 @@ export function pauseRestoredState(
     DELETE FROM task_folders;
     DELETE FROM pending_settle_scripts;
     DELETE FROM provider_session_runtime;
+    DELETE FROM provider_auto_update_releases;
     DELETE FROM projection_thread_sessions;
     DELETE FROM orchestration_v2_projection_provider_session_bindings;
     DELETE FROM orchestration_v2_thread_launch_workflows;

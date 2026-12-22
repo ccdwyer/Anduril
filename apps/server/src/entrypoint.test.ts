@@ -9,7 +9,8 @@ import * as NodeURL from "node:url";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "vite-plus/test";
 
-import { renderBootServiceUnit } from "./cloud/bootService.ts";
+import { APP_CLI_NAME, APP_SLUG } from "@t3tools/contracts/appIdentity";
+import { BOOT_SERVICE_UNIT_FILE, renderBootServiceUnit } from "./cloud/bootService.ts";
 import { isEntrypoint } from "./entrypoint.ts";
 import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 
@@ -54,7 +55,7 @@ describe("isEntrypoint", () => {
     },
   );
 
-  it.skipIf(!isLinux)("sets /proc/<pid>/comm to t3 without overwriting /proc/<pid>/cmdline", () => {
+  it.skipIf(!isLinux)("sets /proc/<pid>/comm without overwriting /proc/<pid>/cmdline", () => {
     const dir = makeTempDir();
     try {
       const probePath = NodePath.join(dir, "probe.mjs");
@@ -95,7 +96,7 @@ describe("isEntrypoint", () => {
         comm: string;
         cmdline: string[];
       };
-      expect(proc.comm).toBe("t3");
+      expect(proc.comm).toBe(APP_CLI_NAME);
       expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
       expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
     } finally {
@@ -109,10 +110,10 @@ describe("t3 CLI", () => {
   it.skipIf(!isLinux)("doctor restarts the service when its terminal hangs up", () => {
     const dir = makeTempDir();
     try {
-      const baseDir = NodePath.join(dir, "t3-home");
+      const baseDir = NodePath.join(dir, `${APP_SLUG}-home`);
       const stateDir = NodePath.join(baseDir, "userdata");
       const binDir = NodePath.join(dir, "bin");
-      const unitPath = NodePath.join(dir, ".config", "systemd", "user", "t3code.service");
+      const unitPath = NodePath.join(dir, ".config", "systemd", "user", BOOT_SERVICE_UNIT_FILE);
       const calls = NodePath.join(dir, "calls.log");
       for (const path of [stateDir, binDir, NodePath.dirname(unitPath)]) {
         NodeFS.mkdirSync(path, { recursive: true });
@@ -123,7 +124,7 @@ describe("t3 CLI", () => {
       NodeFS.writeFileSync(
         unitPath,
         renderBootServiceUnit({
-          program: ["/usr/bin/t3", "__service-launcher"],
+          program: [`/usr/bin/${APP_CLI_NAME}`, "__service-launcher"],
           baseDir,
           logPath: NodePath.join(dir, "boot-service.log"),
           unitPath,

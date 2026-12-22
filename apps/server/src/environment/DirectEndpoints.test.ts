@@ -422,7 +422,7 @@ describe("DirectEndpoints Tailscale Serve", () => {
 });
 
 describe("DirectEndpoints over T3 Connect", () => {
-  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
+  const makeConnect = (onCloudVm: boolean) =>
     Effect.gen(function* () {
       const tunnelWanted = yield* Queue.unbounded<boolean>();
       const listened = yield* Queue.unbounded<ReadonlyArray<string>>();
@@ -450,6 +450,7 @@ describe("DirectEndpoints over T3 Connect", () => {
             ),
             Layer.succeed(HostProcess.Platform, "darwin"),
             Layer.succeed(HostProcess.NetworkInterfaces, () => INTERFACES),
+            Layer.succeed(DirectEndpoints.CloudMetadataProbe, Effect.succeed(onCloudVm)),
             FileSystem.layerNoop({}),
             layerTailscaleUp,
             Layer.succeed(
@@ -459,6 +460,12 @@ describe("DirectEndpoints over T3 Connect", () => {
           ),
         ),
       );
+      return { service, tunnelWanted, listened };
+    });
+
+  effectIt.effect("opens a loopback server to private networks only while T3 Connect is on", () =>
+    Effect.gen(function* () {
+      const { service, tunnelWanted, listened } = yield* makeConnect(false);
       expect(yield* service.resolve()).toEqual([]);
       expect(yield* Queue.take(listened)).toEqual([]);
 
@@ -472,6 +479,17 @@ describe("DirectEndpoints over T3 Connect", () => {
 
       yield* Queue.offer(tunnelWanted, false);
       expect(yield* Queue.take(listened)).toEqual([]);
+      expect(yield* service.resolve()).toEqual([]);
+    }),
+  );
+
+  effectIt.effect("leaves the LAN address closed on a cloud VM while T3 Connect is on", () =>
+    Effect.gen(function* () {
+      const { service, tunnelWanted, listened } = yield* makeConnect(true);
+      expect(yield* service.resolve()).toEqual([]);
+      expect(yield* Queue.take(listened)).toEqual([]);
+      yield* Queue.offer(tunnelWanted, true);
+      expect(yield* Queue.take(listened)).toEqual(["100.101.102.103"]);
       expect(yield* service.resolve()).toEqual([]);
     }),
   );

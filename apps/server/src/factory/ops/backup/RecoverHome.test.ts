@@ -192,6 +192,7 @@ const decisions = {
   `,
   "Cancel effects and live turns, dispose child completions, sever provider bindings": `
     provider_session_runtime
+    provider_auto_update_releases
     projection_thread_sessions
     orchestration_v2_projection_provider_session_bindings
     orchestration_v2_thread_launch_workflows
