@@ -196,12 +196,12 @@ The development runbook is [docs/operations/00_development.md](docs/operations/0
 
 | Tool    | Version in this repo                                               |
 | ------- | ------------------------------------------------------------------ |
-| Node.js | `26.14.0` (`engines.node` in the root `package.json`)              |
+| Node.js | `26.15.1` (`engines.node` in the root `package.json`)              |
 | pnpm    | `12.26.0` (`packageManager`), provided by Vite+ (`vp`)             |
 | Git     | `>= 2.45` for isolated worktrees, per `deploy/factory/BOM-solo.md` |
 | SQLite  | Bundled with that Node through `node:sqlite`                       |
 
-`infra/factory/README.md` says its Compose helper runs on Node 24 or newer. The application itself is pinned to Node `26.14.0`.
+`infra/factory/README.md` says its Compose helper runs on Node 24 or newer. The application itself is pinned to Node `26.15.1`.
 
 Install [Vite+](https://viteplus.dev/guide/) for the `vp` command. From the cloned Anduril folder, use the Node version above and install the workspace:
 
