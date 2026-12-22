@@ -158,8 +158,11 @@ const needsRestart = (before: Routes, after: Routes) =>
   after.lan !== before.lan || (after.connect && !before.connect);
 
 const CHOICES = {
-  connect: { title: "Anduril Connect", description: "Creates a tunnel to control your PC." },
-  lan: { title: "Local network", description: "LAN and tailnet. Pairing code required." },
+  connect: {
+    title: "Anduril Connect",
+    description: "Your signed-in devices, from anywhere. Direct on the same network.",
+  },
+  lan: { title: "Local network", description: "Any device on your LAN or tailnet, with a code." },
 } satisfies Record<Route, { readonly title: string; readonly description: string }>;
 
 /** The commands hints name, run with the caller's --base-dir and launcher. */
@@ -219,7 +222,9 @@ const formatSetup = (setup: Setup, hints: Hints) => {
           ? "on · kept from an older install"
           : setup.lan
             ? "on · pairing code only"
-            : "off",
+            : setup.connect
+              ? "Anduril Connect devices only"
+              : "off",
     ],
   ];
   const notes = [

@@ -1,3 +1,4 @@
+import { resolveUserMessageDelivery } from "@t3tools/client-runtime/user-message";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveUserMessageIntentBadge } from "./userMessageIntentBadge";
@@ -8,7 +9,9 @@ describe("resolveUserMessageIntentBadge", () => {
     ["cancelled", "Steer · not read in this turn"],
     ["completed", "Steer"],
   ] as const)("labels a %s steer by whether the agent read it", (status, label) => {
-    expect(resolveUserMessageIntentBadge("steer", status)?.label).toBe(label);
-    expect(resolveUserMessageIntentBadge("promoted_queued_to_steer", status)?.label).toBe(label);
+    for (const intent of ["steer", "promoted_queued_to_steer"] as const) {
+      const delivery = resolveUserMessageDelivery({ intent, status, continuesSteer: false });
+      expect(resolveUserMessageIntentBadge(intent, delivery)?.label).toBe(label);
+    }
   });
 });

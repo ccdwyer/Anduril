@@ -32,7 +32,7 @@ export function CommandBlock({
         className,
       )}
     >
-      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere">
+      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere" dir="ltr">
         <span className="mr-2 text-muted-foreground">$</span>
         {command}
       </span>

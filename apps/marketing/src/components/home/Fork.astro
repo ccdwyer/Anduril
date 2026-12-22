@@ -1,0 +1,30 @@
+---
+import { messagesFor } from "../../i18n";
+import type { Locale } from "../../i18n/locales";
+import { GITHUB_REPOSITORY_URL } from "../../lib/site";
+import GithubMark from "./GithubMark.astro";
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = messagesFor(locale).home;
+---
+<section class="fork">
+  <div class="copy">
+    <h2>{t.openTitle}</h2>
+    <p class="lead">{t.openLead}</p>
+    <p>{t.openPoints.map((point) => <Fragment><strong>{point.lead}</strong> {point.rest}{" "}</Fragment>)}</p>
+    <a class="source" href={GITHUB_REPOSITORY_URL} target="_blank" rel="noopener noreferrer"><GithubMark />{t.sourceLink}</a>
+  </div>
+</section>
+<style>
+  .fork { max-width: 640px; padding-top: 190px; }
+  h2 { font-size: clamp(34px, 4.3vw, 62px); }
+  .copy p { margin-top: 10px; color: var(--fg-muted); font-size: 17px; line-height: 1.5; }
+  .copy .lead { margin-top: 20px; color: var(--fg); font-size: 21px; font-weight: 600; letter-spacing: -0.02em; }
+  .source { display: inline-flex; align-items: center; gap: 10px; margin-top: 26px; padding: 12px 18px; border: 1px solid var(--border-strong); border-radius: 10px; font-size: 15px; font-weight: 500; rotate: -1.5deg; }
+  .source :global(svg) { width: 18px; height: 18px; }
+  @media (max-width: 900px) { .fork { padding-top: 120px; } }
+</style>

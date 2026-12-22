@@ -22,7 +22,9 @@ These commands require a packaged Anduril runtime. Until [releases are available
 
 ## Local network access
 
-New services bind to localhost only. Run `anduril up --lan` (sets `T3CODE_LAN=true` in `service.env`) to listen on LAN and Tailscale addresses for direct desktop/mobile connections, or `anduril up --no-lan` to disable it. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`. T3 Connect requires [your own relay](../self-hosting.md).
+With T3 Connect on (it needs [your own relay](../self-hosting.md)), your signed-in desktop and mobile apps connect directly over your LAN or Tailscale when they can reach the host there, and through T3 Connect otherwise. There is nothing else to turn on. Direct connections use plain HTTP, so on a network you don't trust, add `T3CODE_HOST=127.0.0.1` to `service.env` to keep every connection inside T3 Connect. A hosted web app always uses T3 Connect.
+
+To pair devices over your LAN or tailnet without T3 Connect, run `anduril up --lan` (sets `T3CODE_LAN=true` in `service.env`), or `anduril up --no-lan` to stop. Anyone on that network can reach the port (gated by pairing). `T3CODE_HOST` overrides `T3CODE_LAN`.
 
 ## Configure the service environment
 

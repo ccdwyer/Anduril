@@ -22,6 +22,7 @@ import { composerDraftHasUserContent, DraftId, useComposerDraftStore } from "./c
 import { factoryRolesEnvironment } from "./factory/fleet/fleetRpc";
 import { readFactoryLocation } from "./factory/workspace/factoryLocation";
 import { getClientSettings } from "./hooks/useSettings";
+import { readNewThreadProject } from "./lib/newThreadProject";
 import { appAtomRegistry } from "./rpc/atomRegistry";
 import { readProjects, readThreadShell, readVisibleThreadShells } from "./state/entities";
 import { readEnvironment, readPrimaryEnvironmentId } from "./state/environments";
@@ -102,26 +103,27 @@ export function isHomeOpen(router: AnyRouter): boolean {
       : null;
   if (target?.kind !== "draft" && board?.section !== "board") return false;
   const primaryId = readPrimaryEnvironmentId();
-  const project = pickHomeProject({
+  const homeProject = pickHomeProject({
     projects: readProjects(),
     threads: readVisibleThreadShells(),
     connectedEnvironmentIds: appAtomRegistry.get(environmentSummaries.connectedEnvironmentIdsAtom),
     primary: primaryId === null ? null : readEnvironment(primaryId),
   });
-  if (project === null) return false;
+  if (homeProject === null) return false;
   const identity = appAtomRegistry.get(
-    factoryRolesEnvironment.whoami({ environmentId: project.environmentId, input: {} }),
+    factoryRolesEnvironment.whoami({ environmentId: homeProject.environmentId, input: {} }),
   );
   const opensBoard =
-    !hasOrdinaryChat(project, readVisibleThreadShells()) &&
-    seesFactoryBoard(AsyncResult.getOrElse(identity, () => null)?.principal, project);
+    !hasOrdinaryChat(homeProject, readVisibleThreadShells()) &&
+    seesFactoryBoard(AsyncResult.getOrElse(identity, () => null)?.principal, homeProject);
   if (target?.kind !== "draft")
     return (
       opensBoard &&
-      board?.factoryProject === project.id &&
-      router.state.location.search.env === project.environmentId
+      board?.factoryProject === homeProject.id &&
+      router.state.location.search.env === homeProject.environmentId
     );
   if (opensBoard) return false;
+  const project = readNewThreadProject(homeProject);
   const { getComposerDraft, getDraftSessionByLogicalProjectKey } = useComposerDraftStore.getState();
   const draft = getDraftSessionByLogicalProjectKey(
     deriveLogicalProjectKeyFromSettings(
