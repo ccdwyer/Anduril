@@ -38,6 +38,7 @@ const removed = [
   "orchestration_v2_thread_launch_workflows",
   "pending_settle_scripts",
   "projection_thread_sessions",
+  "provider_auto_update_releases",
   "provider_session_runtime",
   "scheduled_task_webhook_pending",
   "task_folders",

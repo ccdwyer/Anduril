@@ -424,7 +424,9 @@ function WorkflowFilesAndRuns() {
                       }
                     >
                       {label === null ? null : (
-                        <h2 className="truncate text-sm font-medium">{label}</h2>
+                        <h2 dir="auto" className="truncate text-sm font-medium">
+                          {label}
+                        </h2>
                       )}
                       <WorkflowDefinitionEditor
                         environmentId={owner}

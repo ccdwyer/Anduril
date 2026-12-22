@@ -143,6 +143,21 @@ const projectedMessage = (messageId: string, threadId: string) =>
     `,
   );
 
+/** A question upstream projected for a thread; a person's answer to it lands as `async-answer:<id>`. */
+const projectedRequest = (requestId: string, threadId: string) =>
+  Effect.flatMap(
+    SqlClient.SqlClient,
+    (sql) => sql`
+      INSERT INTO orchestration_v2_projection_runtime_requests (
+        runtime_request_id, thread_id, node_id, provider_turn_id, kind, status, created_at,
+        resolved_at, payload_json
+      ) VALUES (
+        ${requestId}, ${threadId}, ${`node:${requestId}`}, NULL, 'user_input', 'resolved',
+        ${at(0)}, ${at(0)}, '{}'
+      )
+    `,
+  );
+
 const pruned = (eventType: string, id: string) =>
   Effect.flatMap(
     SqlClient.SqlClient,
@@ -319,9 +334,25 @@ it.effect("counts only a person's client message, not steers, answers or agent s
       createdBy: "user",
       creationSource: "mobile",
     });
+    // A person's answer keeps their client, but it answers a question of its own thread.
+    yield* projectedRequest("question-2", "child");
+    yield* messageEvent("async-answer:question-2", "child", at(7), {
+      createdBy: "user",
+      creationSource: "web",
+    });
+    // A sender can choose an answer's id: without that thread's question it is a Send.
+    yield* messageEvent("async-answer:question-none", "child", at(8), {
+      createdBy: "user",
+      creationSource: "web",
+    });
+    yield* projectedRequest("question-3", "child");
+    yield* messageEvent("async-answer:question-3", "root", at(9), {
+      createdBy: "user",
+      creationSource: "web",
+    });
     assert.deepEqual(
       (yield* scanned).map((row) => row.messageId),
-      ["message:mobile"],
+      ["message:mobile", "async-answer:question-none", "async-answer:question-3"],
     );
   }).pipe(Effect.provide(layerWith())),
 );

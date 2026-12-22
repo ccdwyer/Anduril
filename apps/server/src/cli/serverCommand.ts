@@ -173,6 +173,8 @@ const startServer = Effect.fnUntraced(function* (
   restarted: Exclude<ReturnType<typeof takeRestartNote>, "unreadable">,
   handedOn: HandedOn,
 ) {
+  // First: a supervisor can also stop the server while it is still starting.
+  yield* markServerRunning;
   // Before config resolution, which claims a port and creates directories.
   // A service upgrade can swap only the child. Older launchers already pass service.env.
   const { managed } = yield* resolveServiceLauncherMode();
@@ -276,7 +278,6 @@ const startServer = Effect.fnUntraced(function* (
         "Project paths cannot end in whitespace. Rename the folder or start Anduril from another directory.",
     });
   }
-  yield* markServerRunning;
   const run = Effect.raceFirst(
     DatabaseMaintenance.withReclaimOnExit(
       config,

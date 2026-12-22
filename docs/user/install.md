@@ -15,7 +15,7 @@ If someone already runs Anduril, open the invitation they sent you in your brows
 Allow about **15 GB of free space** and **3 to 5 minutes on a fast connection** for the first build, after installing the tools. Open Terminal on macOS or Linux, or PowerShell on Windows. Run one command at a time and wait for it to finish.
 
 1. **Git** downloads the code. [Choose your operating system on Git’s install page](https://git-scm.com/install/) and follow the instructions. Open a new terminal and run `git --version`. Look for version 2.45 or newer.
-2. **Node.js** runs the server. Choose [Node.js 26.14.0](https://nodejs.org/en/download/archive/v26.14.0). Run the macOS installer (`.pkg`) or Windows installer (`.msi`), or follow the Linux instructions for your system. Open a new terminal and run `node --version`. Look for `v26.14.0`.
+2. **Node.js** runs the server. Choose [Node.js 26.15.1](https://nodejs.org/en/download/archive/v26.15.1). Run the macOS installer (`.pkg`) or Windows installer (`.msi`), or follow the Linux instructions for your system. Open a new terminal and run `node --version`. Look for `v26.15.1`.
 3. **Vite+** installs the project’s dependencies and builds the app. Follow the [Vite+ installation guide](https://viteplus.dev/guide/) or run the command below for your system. Reopen the terminal and run `vp --version`. You should see a version number.
 
 **macOS or Linux**

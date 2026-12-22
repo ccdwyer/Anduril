@@ -13,7 +13,8 @@ import { ACTIVE_RUN_STATES, makeRequestOf } from "./requestMembership.ts";
 /**
  * Fable Q10, 15:52 UTC: finds afterwards the Sends the stock-Send gate cannot see. A person's
  * client message (web or mobile) that upstream committed while another run of its request was
- * active, read in upstream's event order. Steers, answers and agent messages have other sources.
+ * active, read in upstream's event order. Steers and agent messages have other sources. A
+ * person's answer keeps their client, so it is told apart by its thread's question, not its id.
  */
 
 /** Events read per page; a scan reads pages until it is caught up. */
@@ -115,6 +116,14 @@ export const layer = Layer.effect(
             AND json_extract(e.payload_json, '$.creationSource') IN ('web', 'mobile')
             -- A schedule's prompt keeps its author's source, but no person sent it then.
             AND json_extract(e.payload_json, '$.scheduledTaskId') IS NULL
+            -- An answer to a question of the same thread. A sender can choose the id, not the
+            -- question; upstream drops a thread's questions only with the thread, a gap here.
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_runtime_requests r
+              WHERE substr(json_extract(e.payload_json, '$.id'), 1, 13) = 'async-answer:'
+                AND r.runtime_request_id = substr(json_extract(e.payload_json, '$.id'), 14)
+                AND r.thread_id = e.stream_id
+            )
           )
         )
       ORDER BY e.sequence
