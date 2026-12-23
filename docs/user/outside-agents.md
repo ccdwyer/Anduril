@@ -49,6 +49,7 @@ On the server machine itself, drive threads directly without OAuth:
 ```sh
 id=$(anduril thread start . "Find why the tests are slow")
 anduril thread send "$id" "Now fix it" --wait
+anduril thread send "$id" "Start over: review the diff" --fresh
 anduril thread show "$id"
 anduril thread configure "$id" --provider codex --model gpt-5.5
 anduril thread list
@@ -57,4 +58,5 @@ anduril thread list
 - Pass `--worktree <base-branch>`, `--title` / `--generate-title`, `--provider <id> --model <slug>`, `--option id=value` (e.g. `reasoningEffort=high` for Codex, `effort=high` for Claude), or `-` to read the prompt from stdin.
 - `--wait` prints the reply and exits `1` on failure/stop or `2` when waiting for user input. Add `--json` for structured output including the thread ID.
 - `anduril thread configure` prints a thread's provider and model. With `--provider` and `--model` (and `--option`), it saves them right away, as the `t3_thread_configure` tool does. A running turn keeps its model, and the next turn uses the new one. A running turn blocks a provider change.
-- `anduril thread list` shows a thread that asked a question as `needs input`. `anduril thread send` answers that question instead of queuing a new turn.
+- To start a fresh provider session in the same thread, pass `--fresh` to `anduril thread send`. The composer's `/clear` does not work here: `anduril thread send` passes it to the provider as ordinary message text.
+- `anduril thread list` shows a thread that asked a question as `needs input`. `anduril thread send` answers that question instead of queuing a new turn. With `--fresh` it exits with an error until the question is answered.

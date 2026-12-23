@@ -25,6 +25,7 @@ import { isolateFactoryEnvironment } from "../factory/ServerEnvironment.ts";
 import { stopOnLauncherLoss } from "../launcherWatch.ts";
 import { resolveBaseDir } from "../os-jank.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import { runServer } from "../serverStartup.ts";
 import * as AutomaticPort from "./automaticPort.ts";
 import {
   type CliServerFlags,
@@ -224,10 +225,15 @@ const startServer = Effect.fnUntraced(function* (
     enabled.includes("ios"),
     savedBuilding,
   );
-  const [{ runServer }, DatabaseMaintenance] = yield* Effect.promise(() =>
-    Promise.all([import("../server.ts"), import("../persistence/DatabaseMaintenance.ts")]),
-  );
   const platform = yield* HostProcess.Platform;
+  // serverStartup.ts loads the application later, while the login shell runs. Windows has no login
+  // shell to wait for, and loading modules beside its registry PATH read can use up that read's timeout.
+  const [DatabaseMaintenance] = yield* Effect.promise(() =>
+    Promise.all([
+      import("../persistence/DatabaseMaintenance.ts"),
+      platform === "win32" ? import("../server.ts") : undefined,
+    ]),
+  );
   const home =
     resolved.baseDir === (yield* resolveBaseDir(undefined)) ? undefined : resolved.baseDir;
   const { command: cliLauncher } = yield* resolveHostCliCommand("");

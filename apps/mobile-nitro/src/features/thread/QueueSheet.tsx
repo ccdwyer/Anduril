@@ -313,7 +313,7 @@ function ThreadQueue(props: { readonly target: QueueTarget }) {
                   <Text fontSize={11} color={theme.primary}>
                     {m(
                       msg({ context: "status badge on the queued message being edited" })`Editing`,
-                    ).toLocaleUpperCase()}
+                    ).toUpperCase()}
                   </Text>
                 ) : null}
                 <MenuOverlay

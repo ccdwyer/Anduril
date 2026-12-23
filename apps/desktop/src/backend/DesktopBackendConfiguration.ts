@@ -99,6 +99,7 @@ const WSL_FORWARDED_ENV_NAMES = [
   "T3CODE_TELEMETRY_ENABLED",
   "T3CODE_TELEMETRY_HOST",
   "T3CODE_TELEMETRY_KEY",
+  "T3CODE_TELEMETRY_TIER",
   "DO_NOT_TRACK",
   "T3CODE_FEATURE_FLAGS",
   // Otherwise the WSL server keeps exporting to endpoints from the bootstrap.
@@ -154,6 +155,14 @@ const desktopFactoryEnv = (
     ...(previewDir !== undefined ? { T3CODE_FACTORY_WEB_PREVIEW_DIR: previewDir } : {}),
   };
 };
+
+// Windows can add its Detectors* layers to the app's own process. Inherited by an agent's commands,
+// they make headless Edge relaunch itself under another PID. Other layers are the user's choice.
+const withoutWindowsDetectorLayers = (compatLayer: string | undefined): string | undefined =>
+  compatLayer
+    ?.split(" ")
+    .filter((layer) => !/^Detectors/i.test(layer))
+    .join(" ") || undefined;
 
 const getWslEnvEntryName = (entry: string): string => {
   const slashIndex = entry.indexOf("/");
@@ -598,6 +607,7 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
                 environment.path.join(environment.stateDir, "factory", "web-previews"),
             )
           : {}),
+        __COMPAT_LAYER: withoutWindowsDetectorLayers(env.__COMPAT_LAYER),
         ELECTRON_RUN_AS_NODE: "1",
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),

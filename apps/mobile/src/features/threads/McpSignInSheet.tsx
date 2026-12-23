@@ -3,6 +3,7 @@ import { useAtomValue } from "@effect/atom-react";
 import {
   AuthSettingsWriteScope,
   type EnvironmentId,
+  type ProjectId,
   type ProviderThreadId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -35,8 +36,8 @@ export type McpSignInTarget =
       readonly providerThreadId: ProviderThreadId;
       readonly server: string;
     }
-  /** One of the environment's own servers, signed in from Settings → Tools; T3 keeps it. */
-  | { readonly gateway: true; readonly server: string };
+  /** A server of the environment's or a project's, signed in from Settings → Tools; T3 keeps it. */
+  | { readonly gateway: true; readonly server: string; readonly projectId?: ProjectId };
 
 /**
  * Signs an agent's MCP server in from the notice that says it needs one, or one of the
@@ -74,6 +75,10 @@ export function McpSignInSheet(props: {
   });
   const target = props.target;
   const gateway = "gateway" in target;
+  const gatewayInput = {
+    server,
+    ...(gateway && target.projectId !== undefined ? { projectId: target.projectId } : {}),
+  };
   const canDismiss = useEnvironmentScope(props.environmentId, AuthSettingsWriteScope);
   const settings = useAtomValue(serverEnvironment.settingsValueAtom(props.environmentId));
   const dismissedServers = settings?.dismissedMcpSignIns;
@@ -115,7 +120,7 @@ export function McpSignInSheet(props: {
     let page = url;
     if (page === null) {
       const result = gateway
-        ? await startGateway({ environmentId: props.environmentId, input: { server } })
+        ? await startGateway({ environmentId: props.environmentId, input: gatewayInput })
         : await start({ environmentId: props.environmentId, input: target });
       if (closed.current) return;
       if (result._tag === "Failure") {
@@ -144,7 +149,7 @@ export function McpSignInSheet(props: {
     const result = gateway
       ? await completeGateway({
           environmentId: props.environmentId,
-          input: { server, callbackUrl: pasted },
+          input: { ...gatewayInput, callbackUrl: pasted },
         })
       : await complete({
           environmentId: props.environmentId,

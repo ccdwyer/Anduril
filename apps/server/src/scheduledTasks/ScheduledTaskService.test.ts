@@ -351,8 +351,13 @@ it.effect("a freeze holds due tasks as they are, and each runs at most once when
     assert.equal(yield* Ref.get(launches), 1);
     yield* sql`DELETE FROM scheduled_tasks`;
 
+    // The daily slot is due now in the local zone, so the first poll's rezoning leaves it alone.
+    const local = DateTime.setZone(DateTime.makeUnsafe(dueAt), DateTime.zoneMakeLocal());
+    const timeOfDay = [DateTime.getPart(local, "hour"), DateTime.getPart(local, "minute")]
+      .map((part) => String(part).padStart(2, "0"))
+      .join(":");
     for (const [id, scheduleJson] of [
-      ["daily", '{"type":"fixed_time","timeOfDay":"12:00"}'],
+      ["daily", JSON.stringify({ type: "fixed_time", timeOfDay })],
       ["hourly", '{"type":"interval","everyMs":3600000}'],
     ] as const)
       yield* insertRow(sql, { id, next: dueAt, enabled: 1, status: "never", scheduleJson }, dueAt);
