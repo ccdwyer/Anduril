@@ -65,7 +65,7 @@ No. T3 Code focuses on frontier coding agents.
 
 No. Code and prompts go directly from your machine to your chosen provider. With T3 Connect, traffic travels over a Cloudflare tunnel (`cloudflared` on your machine); your configured relay coordinates the link without proxying your HTTP/WebSocket sessions.
 
-Anduril sends no product usage events unless you configure a telemetry host and key and turn telemetry on. See [Product usage data](./telemetry.md).
+Anduril sends no product usage events unless you configure a telemetry host and key and choose a level above Off. Choose **Off**, **Minimal** or **Full** in **Settings → General → Privacy & telemetry** in the web or desktop app, or set `ANDURIL_TELEMETRY_ENABLED=false` or `DO_NOT_TRACK=1` on the host. The mobile app's own crash reports and connection traces have separate switches in **Settings → About Anduril → Diagnostics**. See [Product usage data](./telemetry.md).
 
 ## Worktrees are eating my disk. How do I clean them up?
 

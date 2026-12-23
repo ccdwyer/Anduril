@@ -33,6 +33,7 @@ export interface EnvironmentConnectionPresentation {
   /** The host itself refused this device's credential: it was revoked or signed out there. */
   readonly credentialRefused?: true;
   readonly revocationReason?: AuthSessionRevocationReason;
+  readonly signInMissing?: true;
 }
 
 /**
@@ -52,11 +53,12 @@ export interface EnvironmentPresentation {
 
 function failureError(
   failure: SupervisorConnectionState["lastFailure"],
-): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId"> {
+): Pick<EnvironmentConnectionPresentation, "error" | "i18nError" | "traceId" | "signInMissing"> {
   return {
     error: failure?.message ?? null,
     ...(failure?.i18nMessage !== undefined ? { i18nError: failure.i18nMessage } : {}),
     traceId: failure?.traceId ?? null,
+    ...(failure?.failureCause === "sign_in_missing" ? { signInMissing: true } : {}),
   };
 }
 

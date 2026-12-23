@@ -609,29 +609,37 @@ const refreshOnSignalWhileRead =
     // registry can sweep this node while `self` keeps the data, and the rebuilt node must still
     // see a change it missed.
     const readUnder = new WeakMap<AtomRegistry.AtomRegistry, unknown>();
+    const pendingUnder = new WeakSet<AtomRegistry.AtomRegistry>();
     return Atom.transform(
       self,
       (get) => {
         const current = get(signal);
         const cacheAtom = self.initialValueTarget ?? self;
-        const wasLive = get.registry.getNodes().has(cacheAtom);
-        let pending = false;
-        get.subscribe(self, (value) => {
-          get.setSelf(value);
-          if (!pending || defer(value)) return;
-          pending = false;
-          if (!isFinal(value)) get.refresh(self);
-        });
+        // The held value, without building: an idle query can be stale already, and building it
+        // here to refresh it right after would start two reads.
+        const held = get.registry.getNodes().get(cacheAtom)?.valueOption() as
+          | Option.Option<A>
+          | undefined;
         const changed =
-          wasLive &&
+          held !== undefined &&
           readUnder.has(get.registry) &&
           !signal.equals(readUnder.get(get.registry), current);
         readUnder.set(get.registry, current);
-        if (changed && !isFinal(get.once(self))) {
-          pending = defer(get.once(self));
-          if (!pending) get.refresh(self);
+        if (changed && !Option.exists(held, isFinal)) {
+          // A refresh asked for during a read waits for that read, then runs once.
+          if (Option.exists(held, defer)) pendingUnder.add(get.registry);
+          else get.refresh(self);
+        } else if (
+          held !== undefined &&
+          pendingUnder.has(get.registry) &&
+          !Option.exists(held, defer)
+        ) {
+          pendingUnder.delete(get.registry);
+          if (!Option.exists(held, isFinal)) get.refresh(self);
         }
-        return get.once(self);
+        // A dependency, not a subscription: that would keep `self` observed, and polling, for as
+        // long as an idle reader above holds this node.
+        return get(self);
       },
       { initialValueTarget: self },
     );
@@ -700,6 +708,10 @@ export const revalidateOnMount =
  */
 export const selectEnvironmentQueryData = <A, E>(result: AsyncResult.AsyncResult<A, E>): A | null =>
   AsyncResult.getOrElse(result, () => null);
+
+/** Reading with no failure to show. A retry after a failure is `waiting` too, but keeps its error. */
+export const isAwaitingAnswer = <A, E>(result: AsyncResult.AsyncResult<A, E>): boolean =>
+  result.waiting && !AsyncResult.isFailure(result);
 
 const connectionAtomsByRuntime = new WeakMap<
   object,

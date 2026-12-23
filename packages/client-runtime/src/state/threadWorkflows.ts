@@ -3,6 +3,7 @@ import {
   isCompactionCommandMessage,
   type OrchestrationV2ProviderCapabilities,
   type ScheduledTask,
+  type ThreadId,
 } from "@t3tools/contracts";
 import { copySorted } from "@t3tools/shared/Array";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
@@ -84,6 +85,23 @@ export function resolveLatestMergeBackRun(projection: Projection): Run | null {
       MERGE_BACK_BLOCKING_RUN_STATUSES.has(run.status),
   );
   return hasNewerActiveRun ? null : latestProviderFinishedRun;
+}
+
+/** A fork was merged into this thread and the next message sent here will deliver its context. */
+export function hasPendingMergeBack(
+  threadId: ThreadId | undefined,
+  contextTransfers: Projection["contextTransfers"] | undefined,
+): boolean {
+  return (
+    contextTransfers?.some(
+      (transfer) =>
+        transfer.type === "merge_back" &&
+        transfer.status === "pending" &&
+        transfer.targetThreadId === threadId &&
+        // The server records an error on a transfer the next message cannot deliver.
+        transfer.error === null,
+    ) ?? false
+  );
 }
 
 function resolveThreadProviderSession(
