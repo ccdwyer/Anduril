@@ -199,13 +199,13 @@ jobs:
   # the files over runners. Its weighted sequencer splits them by the CI time of each file in
   # apps/server/src/testUtils/andurilShardWeights.json; after adding slow test files, refresh
   # it from a green run with `node scripts/anduril/shard-weights.ts <run id>`.
-  # The test files take about 73 minutes on a runner, so twelve shards get about 6 each.
+  # The test files take about 120 minutes on a runner, so twelve shards get about 10 each.
   # Files too long for one shard (SPLIT_FILES in scripts/anduril/test-skips.ts) run
   # in eight parts to leave room for setup within the 15-minute job limit.
   test_server:
     name: Server tests ${{ matrix.name }}
     runs-on: ubuntu-latest
-    # A shard takes about 9 minutes, setup included (about 3), so a hang fails in 15.
+    # A shard takes about 12 minutes, setup included (about 2), so a hang fails in 15.
     timeout-minutes: 15
     strategy:
       fail-fast: false
