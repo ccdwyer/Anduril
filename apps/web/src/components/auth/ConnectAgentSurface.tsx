@@ -270,7 +270,7 @@ export function McpConsent({
               On a device already connected to this environment, open Settings → Sharing & access
               and approve the code. Or run{" "}
               <code>
-                t3 auth connect-device approve <Var>{loaded.deviceCode}</Var>
+                <Var>{APP_CLI_NAME}</Var> auth connect-device approve <Var>{loaded.deviceCode}</Var>
               </code>{" "}
               on the environment's machine. Then reload this page.
             </T>

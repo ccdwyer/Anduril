@@ -42,7 +42,7 @@ Each event has its own ID and timestamp. Minimal omits custom model names. No le
 Usage events use pseudonymous IDs.
 
 - **Install ID.** When telemetry is enabled, each server or desktop install creates a random ID in the `anonymous-id` file in its state directory (`~/.anduril/userdata/anonymous-id` by default). Events carry a SHA-256 hash of it. Anyone with the raw ID and the stored events can match them.
-- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in T3 Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event.
+- **Device and account IDs.** As a client connects, it can give the host hashes of a random device ID and the signed-in Anduril Connect account ID. The web and desktop apps do this only when their telemetry is on. The mobile app always does, and the host sends them on only at Minimal or Full. A host can also read its own linked account. The host sends these hashes to ingest only in a link event.
 
 These IDs let whoever runs the ingest estimate how many people use Anduril across devices. They link usage events from one install over time. Anduril does not use your Claude, OpenAI, or other provider account to identify you.
 
@@ -79,7 +79,9 @@ Requests already in progress can finish. Off does not:
 
 These take precedence over the saved setting and lock it. In the desktop app and in a browser opened from that server, Settings then shows the locked level, cannot change it, and names what locks it. That device also sends nothing above the locked level to other computers it connects to. The lock stays on that computer: it is not saved as your choice and does not change other computers.
 
-- **Ingest:** `ANDURIL_TELEMETRY_HOST` (the ingest origin, which receives batches at `/v2/events`) and `ANDURIL_TELEMETRY_KEY`. Without both, telemetry stays Off whatever else is set.
+- **Ingest:** `ANDURIL_TELEMETRY_HOST` (the ingest origin) and `ANDURIL_TELEMETRY_KEY`. Without both, telemetry stays Off whatever else is set.
+  - The ingest must accept Anduril's own batch format, posted to `/v2/events`. A PostHog or PostHog-compatible ingest will not accept it.
+  - `ANDURIL_TELEMETRY_KEY` only turns sending on. Anduril never sends the key to the ingest, so the ingest cannot use it to authenticate requests.
 - **Server / CLI:** set `ANDURIL_TELEMETRY_TIER=off|minimal|full`, `ANDURIL_TELEMETRY_ENABLED=false`, or `DO_NOT_TRACK=1` before starting. Precedence: managed policy, then `DO_NOT_TRACK`, then `ANDURIL_TELEMETRY_ENABLED=false`, then `ANDURIL_TELEMETRY_TIER`, then `ANDURIL_TELEMETRY_ENABLED=true`, then CI detection, then the saved setting. An unknown `ANDURIL_TELEMETRY_TIER` value means Off. `ANDURIL_TELEMETRY_ENABLED=true` turns a saved Off into Minimal. CI environments (`CI`, `GITHUB_ACTIONS`, `GITLAB_CI`, `JENKINS_URL`, and others) default to Off unless one of the two Anduril variables is set.
 - **Desktop app:** set the variables in your login shell profile (macOS and Linux) or PowerShell profile (Windows), then restart the app. The app sends no telemetry until it reads them from your own login shell: `SHELL`, or your account's login shell when `SHELL` is not set. Another shell can supply `PATH`, but it does not end the wait. If your shell fails or never answers, telemetry stays paused. Check that Settings shows the level as locked. With the WSL backend on Windows, the app passes the variables to WSL once, when it starts the backend, and does not wait for your PowerShell profile. Set them as Windows user environment variables instead.
 - **Managed policy:** administrators can set `"telemetry": false` in [managed policy](./managed-policy.md#other-capabilities) for servers and desktop apps.

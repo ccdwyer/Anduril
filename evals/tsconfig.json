@@ -2,7 +2,11 @@
   "extends": "../tsconfig.base.json",
   "compilerOptions": {
     "types": ["node"],
-    "lib": ["ESNext", "esnext.disposable"]
+    "lib": ["ESNext", "esnext.disposable"],
+    // Evals import apps/mobile sources, which NodeNext reads as CommonJS because that package has no
+    // "type". Node runs them as ESM by syntax detection, which Preserve matches.
+    "module": "Preserve",
+    "moduleResolution": "Bundler"
   },
   "include": ["**/*.ts"]
 }
