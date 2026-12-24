@@ -1,18 +1,16 @@
 import "../../index.css";
 import { ChatIntake } from "../intake/ChatIntake";
 import { createContext, use } from "react";
-import {
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  FactoryRequestId,
-  FactoryIntakeError,
-  ProjectId,
-  ProviderInstanceId,
-  OrchestrationProjectShell,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { recordServerClock } from "@t3tools/client-runtime/clock";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import * as Cause from "effect/Cause";
 import { StartFactoryRequest } from "../ideation/StartFactoryRequest";
 import { expect, it, vi } from "vite-plus/test";

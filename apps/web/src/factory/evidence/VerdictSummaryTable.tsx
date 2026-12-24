@@ -7,17 +7,16 @@ import {
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { ComparisonNote, comparisonFor } from "./ComparisonNote";
 import { TechnicalDetails } from "../TechnicalDetails";
-import {
-  LOOK_WAITS,
-  parsePersonLook,
-  type FactoryWorkItemOperation,
-  type CriterionId,
-  type CriterionSpec,
-  type CriterionVerdict,
-  type RunAcceptance,
-  type SuiteAccounting,
-  type VerdictRecord,
-} from "@t3tools/contracts";
+import type {
+  CriterionId,
+  CriterionSpec,
+  CriterionVerdict,
+  RunAcceptance,
+  SuiteAccounting,
+  VerdictRecord,
+} from "@t3tools/contracts/factoryEvidence";
+import { LOOK_WAITS, parsePersonLook } from "@t3tools/contracts/factoryIdeation";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

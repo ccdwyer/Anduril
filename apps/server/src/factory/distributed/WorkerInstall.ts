@@ -2,7 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import { readRegularFile } from "./RegularFile.ts";
 import { workerInstallFiles as files } from "./WorkerInstallFiles.ts";

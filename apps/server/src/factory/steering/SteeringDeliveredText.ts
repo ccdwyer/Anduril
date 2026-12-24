@@ -1,4 +1,4 @@
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

@@ -10,7 +10,10 @@ import * as NodeHttps from "node:https";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes normalized paths for repository containment check on account setup scripts.
 import * as NodePath from "node:path";
 
-import type { VerifierAccountProviderConfig, VerifierLoginConfig } from "@t3tools/contracts";
+import type {
+  VerifierAccountProviderConfig,
+  VerifierLoginConfig,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

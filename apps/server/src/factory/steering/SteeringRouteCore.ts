@@ -1,12 +1,10 @@
-import {
-  CommandId,
-  FactoryAttemptId,
-  FactoryRequestId,
-  FactoryStepId,
-  type SteeringBlockedReason,
-  type SteeringDeliveryLevel,
-  type SteeringDeliveryState,
-} from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import type {
+  SteeringBlockedReason,
+  SteeringDeliveryLevel,
+  SteeringDeliveryState,
+} from "@t3tools/contracts/factorySteering";
 
 import * as DateTime from "effect/DateTime";
 

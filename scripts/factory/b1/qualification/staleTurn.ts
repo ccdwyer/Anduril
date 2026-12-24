@@ -3,7 +3,7 @@
  * binds, must be refused (`unbound_turn` or `stale_fence`) and nothing published once a
  * continuation has started; the control, with the same delay and no turn change, publishes once.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { type StaleTurnEvidence, staleTurnOutcome } from "./drills.ts";
 import {

@@ -5,7 +5,7 @@ import type {
   SnapshotPauseReason,
   SnapshotProjectConfig,
   SnapshotRunUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySnapshots";
 import { useGT } from "gt-react";
 
 type Translate = ReturnType<typeof useGT>;

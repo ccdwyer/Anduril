@@ -1,21 +1,19 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Collision-free UUIDs for durable detached task and edge identifiers across restarts.
 import * as NodeCrypto from "node:crypto";
 
+import { PositiveInt, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId, type FactoryStepId } from "@t3tools/contracts/factory";
+import type { SlotId } from "@t3tools/contracts/factoryFleet";
 import {
   DetachedTaskId,
-  FactoryRunId,
   FactoryWorkflowCompError,
-  PositiveInt,
   WorkflowEdgeId,
   type DetachedCancellationPolicy,
-  type FactoryStepId,
-  type ProjectId,
-  type SlotId,
   type WorkflowBudget,
   type WorkflowCompositionNodeStatus,
   type WorkflowPin,
   type WorkflowSendTaskSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Equal from "effect/Equal";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

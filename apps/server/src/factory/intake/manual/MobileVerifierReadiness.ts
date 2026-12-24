@@ -1,4 +1,6 @@
-import { type FactoryIntakeError, type ProjectId, VerifierPresetConfig } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import { VerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

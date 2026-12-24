@@ -4,15 +4,13 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   ScheduledTaskId,
-  ScheduledTaskUpsertInput,
   ThreadId,
-} from "@t3tools/contracts";
-import * as ConfigProvider from "effect/ConfigProvider";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { ScheduledTaskUpsertInput } from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -43,6 +41,7 @@ import {
   makeStubLaunchResult,
 } from "../../testkit/ScheduledTaskHarness.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as ConfigProvider from "effect/ConfigProvider";
 
 const decodeUpsertInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 

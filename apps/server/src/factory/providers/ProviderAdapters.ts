@@ -1,11 +1,11 @@
-import {
-  type FactoryAgentRole,
-  type InterruptionCapability,
-  type NativeSteeringCapability,
-  type ProviderFamily,
-  TrimmedNonEmptyString,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
+import type {
+  FactoryAgentRole,
+  InterruptionCapability,
+  NativeSteeringCapability,
+  ProviderFamily,
+} from "@t3tools/contracts/factoryProviders";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

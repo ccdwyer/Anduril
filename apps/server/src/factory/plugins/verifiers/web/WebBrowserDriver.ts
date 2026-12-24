@@ -7,14 +7,14 @@ import * as NodeHttps from "node:https";
 import { installedTool, hostToolEnvironment } from "../../../verification/TrustedTools.ts";
 import * as NodeModule from "node:module";
 
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
 import {
   parseWebExpectation,
   visibleCriterion,
   webStepSentence,
   type WebCheckStep,
-  type CriterionSpec,
-  type VerifierLoginConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import type { VerifierLoginConfig } from "@t3tools/contracts/factoryPlugins";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

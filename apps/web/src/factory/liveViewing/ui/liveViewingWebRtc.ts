@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   FACTORY_LIVE_VIEWING_HTTP_PREFIX as prefix,
-  type EnvironmentId,
   type LiveViewingSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
 import { randomUUID } from "../../../lib/utils";
 import { fetchLiveViewing } from "./liveViewingHttp";
 

@@ -1,13 +1,12 @@
 import { afterEach, assert, it, vi, beforeEach } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   AuthSessionId,
   CommandId,
   EnvironmentId,
   ProjectId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

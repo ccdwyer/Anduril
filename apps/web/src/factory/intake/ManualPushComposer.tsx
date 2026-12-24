@@ -1,13 +1,12 @@
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefinitionSummary } from "@t3tools/contracts/factoryAuthoring";
+import type { FactoryIdeationScenarioCriterionView } from "@t3tools/contracts/factoryIdeation";
 import {
   FactoryIntakeError,
-  TrimmedNonEmptyString,
   FactoryIntakeSubmitManualPushInput,
   type FactoryIntakeSubmitManualPushResult,
-  type FactoryIdeationScenarioCriterionView,
   type IntakeSeverity,
-  type WorkflowDefinitionSummary,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import {
   approvedFields,
   approvedSubmissionId,

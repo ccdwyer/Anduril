@@ -10,13 +10,13 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import { FactoryRequestId } from "@t3tools/contracts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
   FactoryAttemptId,
   FactoryLeaseFence,
   FactoryStepId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

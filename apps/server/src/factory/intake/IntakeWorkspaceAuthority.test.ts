@@ -1,13 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  createIntakeWorkflow,
-  FactoryAuthoringError,
-  FactoryRunId,
-  FactoryStepId,
-  PositiveInt,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import { createIntakeWorkflow, FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

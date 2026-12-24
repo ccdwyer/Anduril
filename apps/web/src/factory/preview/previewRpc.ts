@@ -3,14 +3,14 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_PREVIEW_WS_METHODS,
   type FactoryPreviewReconcileInput,
   type OpenVerifiedBuild,
   type PreviewPublishCommand,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryPreview";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { factoryActivityEnvironment } from "../activity/state";

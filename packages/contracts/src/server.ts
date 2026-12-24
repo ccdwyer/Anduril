@@ -6,6 +6,7 @@ import {
   ExecutionEnvironmentDescriptor,
   ServerSelfUpdateMethod,
 } from "./environment.ts";
+import { appUserDocUrl } from "./appIdentity.ts";
 import { AuthClientPresentationMetadata, ServerAuthDescriptor } from "./auth.ts";
 import {
   ForwardCompatibleArray,
@@ -1821,6 +1822,15 @@ export const ServerSelfUpdateProgressEvent = Schema.Union([
   }),
 ]);
 export type ServerSelfUpdateProgressEvent = typeof ServerSelfUpdateProgressEvent.Type;
+
+/** Sections of docs/user/updating.md (GitHub heading anchors). */
+const UPDATING_TROUBLESHOOTING_SECTIONS = ["update-refused-old-service-launcher"] as const;
+export type UpdatingTroubleshootingSection = (typeof UPDATING_TROUBLESHOOTING_SECTIONS)[number];
+
+/** Server update refusals link here as "More info"; null when this copy names no repository. */
+export function updatingTroubleshootingUrl(section: UpdatingTroubleshootingSection): string | null {
+  return appUserDocUrl(`updating.md#${section}`);
+}
 
 export class ServerSelfUpdateError extends Schema.TaggedError<ServerSelfUpdateError>()(
   "ServerSelfUpdateError",

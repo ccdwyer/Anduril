@@ -1,16 +1,16 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 evidence digests for qualification profiles.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  type CompatibilityMatrixRow,
-  type FactoryAgentRole,
-  type HarnessCapabilityProfile,
-  NonNegativeInt,
-  type ProviderFamily,
-  type QualificationTrack,
-  Sha256Hex,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import { NonNegativeInt } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
+import type {
+  CompatibilityMatrixRow,
+  FactoryAgentRole,
+  HarnessCapabilityProfile,
+  ProviderFamily,
+  QualificationTrack,
+} from "@t3tools/contracts/factoryProviders";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,21 +1,22 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Match the canonical SHA-256 stored by ideation.
 import * as NodeCrypto from "node:crypto";
 
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefId, type PublishedWorkflowRecord } from "@t3tools/contracts/factoryAuthoring";
 import {
-  chatReleaseProblem,
   matchesWebSteps,
   projectCriterionStep,
-  FactoryIntakeError,
   FactoryIdeationScenarioCriterionView,
+} from "@t3tools/contracts/factoryIdeation";
+import {
+  FactoryIntakeError,
   MANUAL_PM_PUSH_OCCURRENCE_KEY,
   MANUAL_PM_PUSH_PLUGIN_NAME,
   ManualPmPushInput,
-  WorkflowDefId,
-  TrimmedNonEmptyString,
   formatIntakeIdempotencyKey,
   type FactoryIntakeSubmitManualPushResult,
-  type PublishedWorkflowRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
+import { chatReleaseProblem } from "@t3tools/contracts/factoryRoles";
 import { defineIntakePlugin, type IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -13,8 +13,7 @@ import {
   useNavigation,
   type StaticScreenProps,
 } from "@react-navigation/native";
-import type { EnvironmentId } from "@t3tools/contracts";
-import { APP_CLI_NAME, APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { useAtomValue } from "@effect/atom-react";
 import { useEffect, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, View } from "react-native";
@@ -41,6 +40,7 @@ import { splitEnvironmentSections } from "./environmentSections";
 import { leaveSettingsPage } from "../settings/settings-navigation";
 import { workspaceHasColumns } from "../layout/workspace/workspace-selection-store";
 import { openAccount } from "../layout/account-presentation";
+import { APP_CLI_NAME, APP_DEFAULT_PORT } from "@t3tools/contracts/appIdentity";
 
 type ConnectionsNewRouteParams = {
   readonly mode?: string;

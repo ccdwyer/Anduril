@@ -9,7 +9,7 @@ import * as NodeReadline from "node:readline";
 import * as NodeTest from "node:test";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
   handleWorkerInstallFile,
   isWorkerInstallFile,

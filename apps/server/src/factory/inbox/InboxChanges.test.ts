@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -6,9 +7,8 @@ import {
   type FactoryEventInput,
   FactoryRequestId,
   FactoryRunId,
-  ProjectId,
   FactoryStepId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";

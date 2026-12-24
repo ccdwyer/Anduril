@@ -9,8 +9,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
-import { FetchHttpClient } from "effect/http";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { ServerConfig } from "../../../config.ts";
 import { ServerEnvironment } from "../../../environment/ServerEnvironment.ts";
 import * as ManagedPolicy from "../../../policy/ManagedPolicy.ts";
@@ -19,23 +20,25 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   AuthAdministrativeClientScopes,
   AuthOrchestrationOperateScope,
-  EnvironmentId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  FactoryFleetEnrollWorkerInput,
-  FactoryFleetEnrollWorkerResult,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
+} from "@t3tools/contracts/factory";
+import {
+  FactoryFleetEnrollWorkerInput,
+  FactoryFleetEnrollWorkerResult,
   SlotId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   WorkerId,
   LOCAL_COORDINATOR_WORKER_ID,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";

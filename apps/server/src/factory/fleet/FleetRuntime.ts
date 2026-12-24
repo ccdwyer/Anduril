@@ -1,4 +1,5 @@
-import { LOCAL_COORDINATOR_WORKER_ID, SteeringAuthorId } from "@t3tools/contracts";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import { CommandId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

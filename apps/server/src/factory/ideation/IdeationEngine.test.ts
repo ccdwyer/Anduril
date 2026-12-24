@@ -8,7 +8,7 @@ import {
   matchesWebSteps,
   parsePersonLook,
   visibleCriterion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

@@ -1,10 +1,7 @@
-import {
-  FactoryRunId,
-  ProjectId,
-  Sha256Hex,
-  WorkflowDefId,
-  WorkflowNodeId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId, WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Effect from "effect/Effect";
 import { describe, expect, it } from "@effect/vitest";
 import type { StepHandler } from "../interpreter/ControlFlowExecutor.ts";

@@ -1,16 +1,18 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CheckpointManifest,
-  CheckpointOpenWait,
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryIntentRevision,
   FactoryLeaseFence,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type {
+  CheckpointManifest,
+  CheckpointOpenWait,
+  FactoryCheckpointId,
+} from "@t3tools/contracts/factoryCheckpoints";
+import type { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

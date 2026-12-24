@@ -1,29 +1,28 @@
 import {
+  EnvironmentId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRunId } from "@t3tools/contracts/factory";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
   CanaryRolloutId,
   type CanaryRolloutState,
-  type DecisionRetrievalResult,
-  EnvironmentId,
-  FactoryIntentRevision,
-  FactoryRunId,
   FailureClusterId,
   type FailureClusterView,
   type ImprovementProposal,
-  NonNegativeInt,
   OfflineEvalId,
   type OfflineEvalReport,
   OutcomeReportId,
-  ProjectId,
   type PromotionOutcomeReport,
   ProposalId,
-  type ScopedDecisionItem,
-  type Sha256Hex,
   SplitManifestId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryImprovement";
+import type { DecisionRetrievalResult, ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

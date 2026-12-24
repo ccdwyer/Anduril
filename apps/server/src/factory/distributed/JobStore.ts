@@ -5,7 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import { uploadSnapshot, downloadSnapshot, maxPackBytes } from "./SnapshotObjects.ts";
-import type { Fragment } from "effect/sql/Statement";
+import type * as Statement from "effect/sql/Statement";
 import {
   ActionPin,
   type Claim,
@@ -31,7 +31,7 @@ const queueTime = Effect.gen(function* () {
     ? sql`FLOOR(EXTRACT(EPOCH FROM statement_timestamp()) * 1000)::bigint`
     : sql`${yield* Clock.currentTimeMillis}`;
 });
-const leaseLimit = (sql: SqlClient.SqlClient, now: Fragment) =>
+const leaseLimit = (sql: SqlClient.SqlClient, now: Statement.Fragment) =>
   isPg(sql) ? sql`LEAST(deadline_ms,${now}+${leaseMs})` : sql`MIN(deadline_ms,${now}+${leaseMs})`;
 
 // Every lease is capped by the original workflow deadline, even if its waiter disconnects.
@@ -140,12 +140,12 @@ const view = (r: Row): JobView => ({
 
 // Expiry is durable on observation. Neither a lost worker nor an unavailable worker
 // can leave an open job indefinitely, and no ambiguous execution is ever replayed.
-const expire = Effect.fn("JobStore.expire")(function* (scope?: Fragment) {
+const expire = Effect.fn("JobStore.expire")(function* (scope?: Statement.Fragment) {
   const sql = yield* SqlClient.SqlClient;
   const now = yield* queueTime;
   yield* sql`UPDATE factory_distributed_jobs SET state=CASE WHEN state='queued' THEN 'cancelled' ELSE 'indeterminate' END,lease_digest=NULL,updated_at_ms=${now}
  WHERE ${scope ?? sql`TRUE`} AND ((state='running' AND lease_until_ms<=${now}) OR (state='queued' AND deadline_ms<=${now}))`;
-  const time: Fragment = now;
+  const time: Statement.Fragment = now;
   return time;
 });
 

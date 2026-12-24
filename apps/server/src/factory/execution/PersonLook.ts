@@ -1,4 +1,4 @@
-import { parsePersonLook } from "@t3tools/contracts";
+import { parsePersonLook } from "@t3tools/contracts/factoryIdeation";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

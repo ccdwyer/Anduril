@@ -1,4 +1,5 @@
-import { type CommandId, OrchestrationV2DispatchCommandError } from "@t3tools/contracts";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import { OrchestrationV2DispatchCommandError } from "@t3tools/contracts/orchestrationV2";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

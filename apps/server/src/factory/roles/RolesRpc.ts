@@ -1,6 +1,9 @@
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+} from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
   FactoryRolesError,
   type FactoryRolesListProjectMembersInput,
   type FactoryRolesListProjectMembersResult,
@@ -11,9 +14,8 @@ import {
   type FactoryRolesWhoamiInput,
   type FactoryRolesWhoamiResult,
   canChooseBuilder,
-  type ProjectId,
   type ProjectPrincipal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
 import { idleBuilder } from "../distributed/BuilderChoice.ts";
 import { ServerSettingsService } from "../../serverSettings.ts";
 import * as Context from "effect/Context";

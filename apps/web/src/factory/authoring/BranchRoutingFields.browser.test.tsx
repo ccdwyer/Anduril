@@ -1,4 +1,4 @@
-import { WorkflowNodeId } from "@t3tools/contracts";
+import { WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
 import { it, expect } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

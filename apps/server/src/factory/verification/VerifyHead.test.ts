@@ -6,7 +6,9 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 import { assert, it } from "@effect/vitest";
-import { type CriterionSpec, FactoryIntentRevision, lookSentence } from "@t3tools/contracts";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

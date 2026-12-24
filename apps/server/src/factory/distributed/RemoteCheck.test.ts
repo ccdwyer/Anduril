@@ -8,7 +8,7 @@ import * as NodeUtil from "node:util";
 import { vi } from "vite-plus/test";
 import * as Deferred from "effect/Deferred";
 import { afterEach, assert, it, beforeEach } from "@effect/vitest";
-import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";

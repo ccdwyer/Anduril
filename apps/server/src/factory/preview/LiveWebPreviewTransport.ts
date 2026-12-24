@@ -11,7 +11,8 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 
 import { decodeHtmlAttribute } from "../../project/ProjectFaviconResolver.ts";
 import { VerifierLauncherError } from "../plugins/host/VerifierLauncher.ts";

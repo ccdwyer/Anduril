@@ -1,11 +1,11 @@
-import type { DesktopAppBranding } from "@t3tools/contracts";
-import { APP_DISPLAY_NAME as DEFAULT_APP_NAME } from "@t3tools/contracts/appIdentity";
-import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
+import type { DesktopAppBranding } from "@t3tools/contracts/ipc";
 import {
   formatAppDisplayName,
   resolveHostedAppChannelLabel,
   resolveWebAppStageLabel,
 } from "./branding.logic";
+import { APP_DISPLAY_NAME as DEFAULT_APP_NAME } from "@t3tools/contracts/appIdentity";
+import { CLI_RELEASES_PAGE_URL } from "@t3tools/shared/cliRelease";
 
 function readInjectedDesktopAppBranding(): DesktopAppBranding | null {
   if (typeof window === "undefined") {

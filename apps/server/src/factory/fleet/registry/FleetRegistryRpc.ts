@@ -1,3 +1,5 @@
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   type FactoryFleetRegisterCheckInput,
   type FactoryFleetRegisterCheckResult,
@@ -9,7 +11,6 @@ import {
   type FactoryFleetSetCheckRouteResult,
   type FactoryFleetListCheckScriptsInput,
   type FactoryFleetListCheckScriptsResult,
-  AuthOrchestrationOperateScope,
   FLEET_CHECK_IN_TIMEOUT_MS,
   KnownWorkerCapability,
   LOCAL_COORDINATOR_WORKER_ID,
@@ -29,13 +30,10 @@ import {
   type FactoryFleetRevokeWorkerResult,
   type FactoryFleetUpdateLabelsInput,
   type FactoryFleetUpdateLabelsResult,
-  ProjectId,
   type WorkerId,
-  type ProjectPrincipal,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
-  canChooseBuilder,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import { type ProjectPrincipal, canChooseBuilder } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { builderOptions, chooseBuilder } from "../../distributed/BuilderChoice.ts";
 import { getWorkerRegistryAdmin } from "./WorkerRegistry.ts";
 import * as Clock from "effect/Clock";

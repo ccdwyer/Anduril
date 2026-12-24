@@ -1,4 +1,4 @@
-import type { WorkflowNodeId } from "@t3tools/contracts";
+import type { WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
 import { useGT } from "gt-react";
 import {
   ArrowDownIcon,

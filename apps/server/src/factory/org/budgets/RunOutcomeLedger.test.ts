@@ -1,15 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  type AttributableRunOutcome,
-  FactoryRequestId,
-  FactoryRunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  RunOutcomeId,
   TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { type AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

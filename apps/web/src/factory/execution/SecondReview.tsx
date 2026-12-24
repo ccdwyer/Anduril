@@ -1,5 +1,5 @@
 import { reviewMessage } from "@t3tools/shared/factoryInbox";
-import type { FactoryExecutionGetCandidateManifestResult } from "@t3tools/contracts";
+import type { FactoryExecutionGetCandidateManifestResult } from "@t3tools/contracts/factoryExecution";
 import { useGT } from "gt-react";
 
 type Reviews = NonNullable<FactoryExecutionGetCandidateManifestResult["secondReviews"]>;

@@ -11,7 +11,7 @@ import * as NodeNet from "node:net";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { BUILDER_BASH_TIMEOUT_ENV } from "../../../../apps/server/src/factory/builder/BuilderIsolation.ts";
 

@@ -1,8 +1,5 @@
-import {
-  TrimmedNonEmptyString,
-  formatIntakeIdempotencyKey,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
 import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 
 import type { IntakeBatchItemInput } from "./IntakeStorePort.ts";

@@ -1,11 +1,8 @@
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryAttemptId, FactoryIntentRevision } from "@t3tools/contracts/factory";
 import type {
-  CommandId,
-  FactoryAttemptId,
-  FactoryIntentRevision,
   SteeringBlindSource,
-  SteeringBlockedEscalation,
   SteeringBlockedReason,
-  SteeringConfirmation,
   SteeringDeliveryLevel,
   SteeringEscalationRecipientMissing,
   SteeringNotAppliedCause,
@@ -14,7 +11,11 @@ import type {
   SteeringSend,
   SteeringStopRelease,
   SteeringUndeliverableReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
+import type {
+  SteeringBlockedEscalation,
+  SteeringConfirmation,
+} from "@t3tools/contracts/factorySteeringRpc";
 
 /** The server's reason set (Steering, 2026-12-06). None reads as "failed". */
 export type SteeringCommandBlockedReason = SteeringBlockedReason;

@@ -1,14 +1,12 @@
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
   DEFAULT_SNAPSHOT_BOUNDS,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
   SnapshotId,
-  TrimmedNonEmptyString,
   type AmbientSnapshot,
   type SnapshotProjectConfig,
   type SnapshotRunUsage,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySnapshots";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

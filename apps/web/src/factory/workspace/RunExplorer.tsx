@@ -1,11 +1,8 @@
 import { RequestCollaboration } from "../collaboration/RequestCollaboration";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import type {
-  EnvironmentId,
-  FactoryExecutionGetRunTraceResult as RunTrace,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryExecutionGetRunTraceResult as RunTrace } from "@t3tools/contracts/factoryExecution";
 import { formatDuration } from "@t3tools/shared/orchestrationTimingCopy";
 import { useGT } from "gt-react";
 import {

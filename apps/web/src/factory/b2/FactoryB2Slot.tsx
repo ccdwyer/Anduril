@@ -1,13 +1,9 @@
 import type { RequestProgress } from "@t3tools/shared/factoryBoardStatus";
 import { RegistryContext } from "@effect/atom-react";
-import type {
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
-  ThreadId,
-  VerificationArtifact,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { VerificationArtifact } from "@t3tools/contracts/factoryEvidence";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 

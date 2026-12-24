@@ -1,10 +1,7 @@
 import "../../../index.css";
-import {
-  EnvironmentId,
-  FACTORY_LIVE_VIEWING_HTTP_PREFIX as prefix,
-  FactoryRunId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { FACTORY_LIVE_VIEWING_HTTP_PREFIX as prefix } from "@t3tools/contracts/factoryLiveViewing";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

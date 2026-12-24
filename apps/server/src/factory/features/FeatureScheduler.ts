@@ -2,8 +2,10 @@
 import * as NodeCrypto from "node:crypto";
 
 import { WAIT_FOR_TICKET } from "../execution/ReviewOutcome.ts";
-import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts";
-import type { VerdictRecord, FactoryRequestId, FactoryRunId, ProjectId } from "@t3tools/contracts";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import type { VerdictRecord } from "@t3tools/contracts/factoryEvidence";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -4,13 +4,13 @@ import { readPausedCheck } from "../distributed/PausedChecks.ts";
 import { QueueClient } from "../distributed/QueueClient.ts";
 import { recoverLocalDeliveries } from "./LocalDelivery.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   FactoryExecutionError,
   type FactoryExecutionDeliverMergedPrInput,
   type FactoryExecutionGetCorrelationResult,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
 
 import * as Clock from "effect/Clock";
 

@@ -1,10 +1,11 @@
-import { BuilderLessonView } from "@t3tools/contracts";
+import { BuilderLessonView } from "@t3tools/contracts/factoryImprovement";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import { agentShellMarker } from "./agentShell.ts";
 import { projectLocationFlags } from "./config.ts";

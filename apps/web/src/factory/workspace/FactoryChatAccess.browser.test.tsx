@@ -1,21 +1,20 @@
 import "../../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionTransientError } from "@t3tools/client-runtime/connection";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   type FactoryIdeationSessionView,
-  FactoryRequestId,
-  FactoryRolesError,
   FactoryIdeationError,
   FACTORY_IDEATION_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import { FACTORY_INTAKE_WS_METHODS } from "@t3tools/contracts/factoryIntake";
+import { FactoryRolesError, FACTORY_ROLES_WS_METHODS } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { RegistryContext } from "@effect/atom-react";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

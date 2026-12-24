@@ -1,14 +1,16 @@
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
   SteeringAuthorId,
   SteeringHoldId,
   type SteeringReceipt,
   type SteeringSend,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

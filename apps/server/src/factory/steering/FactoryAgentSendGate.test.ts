@@ -1,12 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  CommandId,
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

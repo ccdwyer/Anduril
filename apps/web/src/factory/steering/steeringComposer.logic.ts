@@ -1,12 +1,14 @@
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
+} from "@t3tools/contracts/factory";
+import type {
   SteeringAuthorId,
   SteeringComposerTarget,
   SteeringSend,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 
 /** The child the author chose, as it was when they chose it. */

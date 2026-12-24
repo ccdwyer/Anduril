@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryAuthoringError, FactoryRequestId, FactoryRunId } from "@t3tools/contracts";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

@@ -1,12 +1,10 @@
-import {
-  type EnvironmentId,
-  PositiveInt,
-  type ProjectId,
-  type Sha256Hex,
-  type WorkflowDefinitionSummary,
-  type WorkflowDefinitionV1,
-  type WorkflowDraftRecord,
-} from "@t3tools/contracts";
+import { type EnvironmentId, PositiveInt, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkflowDefinitionSummary,
+  WorkflowDefinitionV1,
+  WorkflowDraftRecord,
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import { diffLines } from "diff";
 import { useGT } from "gt-react";
 import { memo, useState } from "react";

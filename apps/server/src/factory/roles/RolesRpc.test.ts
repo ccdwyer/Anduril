@@ -3,23 +3,21 @@ import { assert, it } from "@effect/vitest";
 import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
-  AuthSessionId,
   type AuthClientSession,
   type AuthPairingLink,
   AuthOrchestrationReadScope,
-  createIntakeWorkflow,
-  FactoryAuthoringError,
-  FactoryRequestId,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { createIntakeWorkflow, FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
+import {
   FactoryRolesListProjectMembersResult,
   FactoryRolesRevokeProjectRoleInput,
   FactoryRolesSetProjectRoleInput,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";

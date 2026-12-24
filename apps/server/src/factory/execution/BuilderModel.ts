@@ -2,7 +2,7 @@ import {
   FACTORY_BUILDER_MODEL_PLUGIN,
   FactoryBuilderModelConfig,
   type PluginManifest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

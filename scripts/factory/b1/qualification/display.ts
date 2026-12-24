@@ -10,7 +10,7 @@ import * as NodePath from "node:path";
 import {
   ORCHESTRATION_PROTOCOL_QUERY_PARAM,
   ORCHESTRATION_PROTOCOL_VERSION,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/environment";
 import { chromium, type Browser, type Page } from "playwright-core";
 
 /** D8: a session starts only when half the round trip is at most this. */

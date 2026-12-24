@@ -1,13 +1,15 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryLeaseFence,
-  LeaseId,
   type FactoryAttemptId,
   type FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
+  LeaseId,
   type LeaseRecord,
-  type ProjectId,
   type WorkerDescriptor,
   type WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

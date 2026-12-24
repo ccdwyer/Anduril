@@ -1,21 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 test digests.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  ArtifactId,
-  BackupId,
-  FactoryRequestId,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";

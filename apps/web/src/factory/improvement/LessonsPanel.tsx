@@ -1,14 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
-import {
-  type BuilderLessonStatus,
-  type BuilderLessonView,
-  type EnvironmentId,
-  FactoryRequestId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { BuilderLessonStatus, BuilderLessonView } from "@t3tools/contracts/factoryImprovement";
 import { Link } from "@tanstack/react-router";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useId, useState } from "react";
 

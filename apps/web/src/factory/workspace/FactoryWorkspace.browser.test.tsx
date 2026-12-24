@@ -1,20 +1,19 @@
 import { RemoteChatNotice } from "../FactoryChatTools";
 import { AnswerAhead, BuilderQuestionStatus } from "../steering/BuilderQuestion";
 import "../../index.css";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  DEFAULT_SERVER_SETTINGS,
-  PROJECT_CHECKS,
-  EnvironmentId,
-  FactoryRequestId,
-  FactoryRolesError,
   FactoryAuthoringError,
   type FactoryAuthoringSaveDraftInput,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { PROJECT_CHECKS } from "@t3tools/contracts/factoryPlugins";
+import { FactoryRolesError } from "@t3tools/contracts/factoryRoles";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { ProjectChecks } from "./ProjectCheckSettings";
 import { FactoryAccessIssue, FactoryEntry } from "./FactoryEntry";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { useReducer, useSyncExternalStore } from "react";
 import { it, expect, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -136,7 +135,7 @@ const state = vi.hoisted(() => ({
   publishStep: "",
   workflowVersion: null as number | "unavailable" | null,
   idleBuilder: undefined as string | undefined,
-  signedIn: null as Atom.Atom<readonly import("@t3tools/contracts").ServerProvider[]> | null,
+  signedIn: null as Atom.Atom<readonly import("@t3tools/contracts/server").ServerProvider[]> | null,
   webBuild: "missing" as string,
   plainSite: undefined as { leftOut: number; leftOutNames: string[] } | undefined,
   refusal: undefined as { reason: string; file?: string } | undefined,
@@ -145,7 +144,9 @@ const state = vi.hoisted(() => ({
   mobileVerifierBindings: [] as string[],
   phoneChecks: {} as { ios?: string | null; android?: string | null },
   mobile: { ios: "server", android: "missing" } as Record<"ios" | "android", string | null>,
-  phoneSetup: undefined as import("@t3tools/contracts").PhoneSetupSuggestions | undefined,
+  phoneSetup: undefined as
+    | import("@t3tools/contracts/factoryPlugins").PhoneSetupSuggestions
+    | undefined,
   phoneCommands: undefined as { android?: string; ios?: string } | undefined,
   verifierSecrets: [] as object[],
   hostOs: "unknown",
@@ -2051,7 +2052,7 @@ it("keeps the paying account's email hidden until the owner asks to see it", asy
       auth: { status: "authenticated", email: "payer@example.com", label: "ChatGPT Pro" },
       models: [{ slug: "gpt-5-codex", isDefault: true }],
     },
-  ] as unknown as readonly import("@t3tools/contracts").ServerProvider[]);
+  ] as unknown as readonly import("@t3tools/contracts/server").ServerProvider[]);
   await using screen = await render(setupBoard(), { router: "/#factory-default-model" });
   await expect
     .element(screen.getByText(/^Builds are charged to the Codex account on this server\./))

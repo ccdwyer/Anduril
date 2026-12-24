@@ -1,9 +1,6 @@
-import {
-  type FactoryRequestId,
-  type FactoryInboxChange,
-  type ProjectId,
-  FactoryInboxError,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { type FactoryInboxChange, FactoryInboxError } from "@t3tools/contracts/factoryInbox";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

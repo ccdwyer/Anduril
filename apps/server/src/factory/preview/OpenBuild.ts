@@ -1,13 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Hash the exact candidate identity for the audit record.
 import * as NodeCrypto from "node:crypto";
-import {
-  WebVerifierPresetConfig,
-  FactoryIntentRevision,
-  Sha256Hex,
-  type OpenVerifiedBuild,
-  type OpenBuildResult,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { WebVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
+import type { OpenVerifiedBuild, OpenBuildResult } from "@t3tools/contracts/factoryPreview";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

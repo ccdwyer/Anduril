@@ -1,11 +1,10 @@
 import {
   NonNegativeInt,
-  OrgCredentialId,
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
-  type CredentialRecordView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { OrgCredentialId, type CredentialRecordView } from "@t3tools/contracts/factoryOrg";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

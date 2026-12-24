@@ -1,17 +1,16 @@
 import { projectChecks } from "../workspace/projectChecks";
 import { RegistryContext } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   createIntakeWorkflow,
   FactoryAuthoringError,
-  SteeringAuthorId,
   type DryRunId,
-  type EnvironmentId,
-  type FactoryRolesListProjectMembersResult,
-  type ProjectId,
-  type Sha256Hex,
   type WorkflowDraftRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import {
   type ReviewPin,
   intakeStarterDraftId,
@@ -20,7 +19,8 @@ import {
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { type ReactNode, useContext, useEffect, useRef, useState } from "react";

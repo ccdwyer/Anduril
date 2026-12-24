@@ -1,22 +1,21 @@
 import "../../index.css";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   CanaryRolloutId,
   type CanaryRolloutState,
-  FactoryRunId,
   FailureClusterId,
   type FailureClusterView,
   type ImprovementProposal,
   OfflineEvalId,
   type OfflineEvalReport,
   OutcomeReportId,
-  ProjectId,
   type PromotionOutcomeReport,
   ProposalId,
-  type Sha256Hex,
   SplitManifestId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

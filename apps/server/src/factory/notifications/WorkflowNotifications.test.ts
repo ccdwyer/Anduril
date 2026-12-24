@@ -1,13 +1,11 @@
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   FACTORY_NOTIFICATIONS_PLUGIN,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   type PluginProjectBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

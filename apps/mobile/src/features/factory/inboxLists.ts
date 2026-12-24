@@ -3,10 +3,12 @@ import {
   createFactoryWorkQueries,
   createWaitingChats,
 } from "@t3tools/client-runtime/state/factory-work";
-import { type EnvironmentId, PositiveInt, type ProjectPrincipal } from "@t3tools/contracts";
+import { type EnvironmentId, PositiveInt } from "@t3tools/contracts/baseSchemas";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { homeInboxCount, listStatus } from "./inboxModel";
 
 export const inboxQuery = (principal: ProjectPrincipal) => ({

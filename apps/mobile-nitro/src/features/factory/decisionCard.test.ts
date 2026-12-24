@@ -1,13 +1,9 @@
 import type { QueuedFactoryDecision } from "@t3tools/client-runtime/state/factory-decision-outbox";
-import {
-  type DecisionRecordView,
-  EnvironmentId,
-  ProjectId,
-  type ProjectPrincipal,
-  SteeringAuthorId,
-  SteeringCommandId,
-  SteeringDecisionId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { isReleaseGate, presentDecisionCard } from "./decisionCard.ts";

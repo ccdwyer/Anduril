@@ -1,9 +1,5 @@
-import type {
-  FactoryAttemptId,
-  FactoryIntentRevision,
-  SteeringSend,
-  SteeringUndeliverableReason,
-} from "@t3tools/contracts";
+import type { FactoryAttemptId, FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { SteeringSend, SteeringUndeliverableReason } from "@t3tools/contracts/factorySteering";
 
 /** The coordinator's view of the targeted logical step, read in the receipt transaction. */
 export type StepTargetView =

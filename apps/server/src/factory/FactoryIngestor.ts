@@ -1,9 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- a synchronous HMAC inside the ingest transaction; Effect's Mac is a service the ingestor does not take.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryActivityProjection,
-  ProjectId,
   type FactoryAttemptId,
   type FactoryEmitterEpoch,
   type FactoryEmitterId,
@@ -13,9 +13,9 @@ import {
   type FactoryRunId,
   type FactoryStepId,
   type FactoryTurnEpoch,
-  type OrchestrationV2StoredEvent,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
 import {
   applyFactoryEvent,
   emptyFactoryActivityProjection,

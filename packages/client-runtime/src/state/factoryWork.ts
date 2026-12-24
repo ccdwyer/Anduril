@@ -1,15 +1,12 @@
-import {
-  type EnvironmentId,
-  FACTORY_INBOX_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
-  type ProjectPrincipal,
-  ThreadId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_INBOX_WS_METHODS } from "@t3tools/contracts/factoryInbox";
+import { FACTORY_INTAKE_WS_METHODS } from "@t3tools/contracts/factoryIntake";
+import { FACTORY_ROLES_WS_METHODS, type ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import type { Row } from "@t3tools/shared/factoryInbox";
 import { requestsWaitingFor } from "@t3tools/shared/factoryInboxCount";
 import * as Effect from "effect/Effect";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { threadKey } from "./entities.ts";
 import type { EnvironmentRegistry } from "../connection/registry.ts";

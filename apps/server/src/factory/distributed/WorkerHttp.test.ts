@@ -5,6 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { afterEach, assert, it, vi, beforeEach } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -12,10 +13,8 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as TestClock from "effect/testing/TestClock";
@@ -28,7 +27,8 @@ import * as Option from "effect/Option";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";
 import { LeasePort } from "../fleet/leases/LeasePort.ts";

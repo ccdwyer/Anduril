@@ -1,5 +1,4 @@
-import { firstOwnerSignOut } from "./errors.ts";
-import type { AuthSessionRevocationReason, ServerConfig } from "@t3tools/contracts";
+import type { ServerConfig } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Option from "effect/Option";
 import { mSource, msg } from "gt-i18n";
@@ -9,6 +8,8 @@ import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
 import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
+import { firstOwnerSignOut } from "./errors.ts";
+import { type AuthSessionRevocationReason } from "@t3tools/contracts/auth";
 
 export type EnvironmentConnectionPhase =
   | "available"

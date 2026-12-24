@@ -13,21 +13,21 @@ import * as Isolation from "../../verification/CandidateIsolation.ts";
 import { expect, vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type CriterionSpec,
+} from "@t3tools/contracts/factory";
+import { CriterionId, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import {
   type VerifierRunInput,
   type WebVerifierPresetConfig,
   VerifierPresetConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Ideation from "../../ideation/IdeationEngine.ts";

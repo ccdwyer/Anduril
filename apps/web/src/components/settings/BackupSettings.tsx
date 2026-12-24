@@ -1,4 +1,5 @@
-import { type BackupCommand, BackupStatus, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { type BackupCommand, BackupStatus } from "@t3tools/contracts/computerSetup";
 import { appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";

@@ -1,17 +1,18 @@
 import "../../index.css";
 import {
-  FACTORY_INTAKE_WS_METHODS,
-  FactoryRequestId,
-  FactoryRunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
+  FACTORY_INTAKE_WS_METHODS,
   WorkItemId,
   type FactoryWorkItem,
   type IntakeCursorState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { describe, expect, it, vi } from "vite-plus/test";

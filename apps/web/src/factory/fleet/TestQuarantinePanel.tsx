@@ -1,4 +1,7 @@
-import type { FactoryTestQuarantineEntry, FactoryTestQuarantineStatus } from "@t3tools/contracts";
+import type {
+  FactoryTestQuarantineEntry,
+  FactoryTestQuarantineStatus,
+} from "@t3tools/contracts/factoryFleet";
 import { useGT } from "gt-react";
 
 function QuarantineRow(props: {

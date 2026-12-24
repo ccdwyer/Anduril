@@ -1,9 +1,8 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FactoryFleetCheckAfterBuild,
-  ProjectId,
   WorkerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import { useId, useState } from "react";
 import { useGT } from "gt-react";
 

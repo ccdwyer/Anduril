@@ -1,18 +1,16 @@
 import "../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { NodeId, RuntimeRequestId, TurnItemId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_DECISION_WS_METHODS } from "@t3tools/contracts/factoryDecisionsRpc";
+import { FACTORY_EXECUTION_WS_METHODS } from "@t3tools/contracts/factoryExecution";
 import {
-  FACTORY_DECISION_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_EXECUTION_WS_METHODS,
-  FACTORY_STEERING_WS_METHODS,
   FACTORY_IDEATION_WS_METHODS,
-  FACTORY_PROVIDERS_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
   FactoryIdeationError,
-  NodeId,
-  RuntimeRequestId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import { FACTORY_INTAKE_WS_METHODS } from "@t3tools/contracts/factoryIntake";
+import { FACTORY_PROVIDERS_WS_METHODS } from "@t3tools/contracts/factoryProviders";
+import { FACTORY_ROLES_WS_METHODS } from "@t3tools/contracts/factoryRoles";
+import { FACTORY_STEERING_WS_METHODS } from "@t3tools/contracts/factorySteeringRpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

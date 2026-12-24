@@ -1,8 +1,4 @@
-import { type ChecksChoice, terminalChecks } from "./savedChecks.ts";
-import { webChecksSetup } from "./webChecks.ts";
-import { phoneCheckFlags } from "./serverFlags.ts";
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
-import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts";
+import { SERVER_EXIT_CODE_INCOMPATIBLE_DATABASE } from "@t3tools/contracts/desktopBootstrap";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Cause from "effect/Cause";
@@ -13,7 +9,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
-import { Command, Flag, GlobalFlag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as GlobalFlag from "effect/cli/GlobalFlag";
 import * as CliError from "effect/cli/CliError";
 
 import {
@@ -37,6 +34,11 @@ import { canReplaceProcess, replaceProcess, takeRestartNote } from "./serverRest
 import { isServerReady, markServerRunning } from "./serverStop.ts";
 
 import { hostShellWord, resolveHostCliCommand } from "./invocation.ts";
+import { type ChecksChoice, terminalChecks } from "./savedChecks.ts";
+import { webChecksSetup } from "./webChecks.ts";
+import { phoneCheckFlags } from "./serverFlags.ts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import * as Flag from "effect/cli/Flag";
 
 export const checksCommand = (
   managed: boolean,

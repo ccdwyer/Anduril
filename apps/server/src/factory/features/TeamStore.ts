@@ -1,10 +1,7 @@
-import {
-  EnvironmentId,
-  FactoryTeamNotice,
-  ProjectId,
-  ProviderOptionSelections,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { FactoryTeamNotice } from "@t3tools/contracts/factoryTeamRequests";
+import { ProviderOptionSelections } from "@t3tools/contracts/model";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

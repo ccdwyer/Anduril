@@ -1,13 +1,12 @@
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
-  FactoryRunId,
   FactoryTemplateError,
   type ManagedPromptTemplateId,
-  ProjectId,
   type PromptRunPin,
   PromptTemplateVersionRecord,
-  type Sha256Hex,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPromptTemplates";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

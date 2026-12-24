@@ -1,10 +1,7 @@
 import "../../index.css";
-import {
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
-  type CollaborationSnapshot,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { CollaborationSnapshot } from "@t3tools/contracts/factoryCollaboration";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

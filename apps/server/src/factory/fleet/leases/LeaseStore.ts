@@ -1,8 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUID generation for lease identifiers.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -10,15 +10,17 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
+  FLEET_CHECK_IN_TIMEOUT_MS,
   LeaseId,
-  ProjectId,
   SlotId,
   type LeaseRecord,
   type SlotPoolKind,
   WorkerId,
   type WorkerIsolationMode,
   type WorkerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

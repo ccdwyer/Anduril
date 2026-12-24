@@ -1,4 +1,4 @@
-import type { FactoryQueueProblem } from "@t3tools/contracts";
+import type { FactoryQueueProblem } from "@t3tools/contracts/factory";
 import { useGT } from "gt-react";
 
 export function QueueWarning({ problem }: { problem: FactoryQueueProblem }) {

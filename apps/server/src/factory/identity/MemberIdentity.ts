@@ -1,11 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Generate OIDC nonce, state and PKCE verifier using the host CSPRNG.
 import * as NodeCrypto from "node:crypto";
-import { SteeringAuthorId } from "@t3tools/contracts";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
 import * as Stream from "effect/Stream";
-import { HttpClient, HttpClientRequest, FetchHttpClient } from "effect/http";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Schema from "effect/Schema";
 import { createLocalJWKSet, jwtVerify } from "jose";
 

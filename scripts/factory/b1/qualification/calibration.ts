@@ -5,7 +5,10 @@
  */
 import * as NodeCrypto from "node:crypto";
 
-import { SteeringClassificationCause, SteeringClassifierVerdict } from "@t3tools/contracts";
+import {
+  SteeringClassificationCause,
+  SteeringClassifierVerdict,
+} from "@t3tools/contracts/factorySteering";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

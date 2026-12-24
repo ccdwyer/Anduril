@@ -1,4 +1,4 @@
-import type { ProjectPrincipal } from "@t3tools/contracts";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { part, plural, type GT } from "gt-i18n";
 import type { Row } from "./factoryInbox.ts";
 

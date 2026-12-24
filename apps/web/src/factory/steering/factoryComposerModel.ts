@@ -1,15 +1,16 @@
+import type { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIntentRevision } from "@t3tools/contracts/factory";
 import type {
-  CommandId,
   FactoryControlMode,
-  FactoryIntentRevision,
   SteeringComposerTarget,
+  SteeringSend,
+} from "@t3tools/contracts/factorySteering";
+import type {
   SteeringDetectionGap,
   SteeringFailedStopView,
-  SteeringSend,
   SteeringStopHoldView,
   SteeringUnheldMessage,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 
 import type { SteeringCommandRecord } from "./steeringCommandView";
 import type { SteeringComposerState } from "./steeringComposer.logic";

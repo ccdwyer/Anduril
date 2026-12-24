@@ -2,18 +2,22 @@ import { InboxNavigationCount } from "../inbox/InboxBadge";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
-  PLAIN_SITE,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
-  FactoryRolesError,
+} from "@t3tools/contracts/auth";
+import {
   TrimmedNonEmptyString,
   type EnvironmentId,
-  type FactoryRolesListProjectMembersResult,
-  type FactoryRequestId,
   type ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { PLAIN_SITE } from "@t3tools/contracts/factoryPlugins";
+import {
+  FactoryRolesError,
+  type FactoryRolesListProjectMembersResult,
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import {

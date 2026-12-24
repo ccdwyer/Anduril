@@ -1,4 +1,5 @@
-import { AuthOrchestrationReadScope, type SnapshotId } from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { SnapshotId } from "@t3tools/contracts/factorySnapshots";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

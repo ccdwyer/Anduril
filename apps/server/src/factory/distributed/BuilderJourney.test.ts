@@ -9,19 +9,19 @@ import * as NodeUtil from "node:util";
 
 import * as PgClient from "@effect/sql-pg/PgClient";
 import * as Redacted from "effect/Redacted";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import { afterEach, expect, it, vi, beforeEach } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  SteeringAuthorId,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  WorkerId,
   WorkflowDefId,
   WorkflowNodeId,
-  TrimmedNonEmptyString,
   type WorkflowStepNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -33,7 +33,6 @@ import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Layer from "effect/Layer";
 import * as ConfigProvider from "effect/ConfigProvider";
-import { HttpRouter, HttpServer } from "effect/http";
 
 import { builderOptions, chooseBuilder, idleBuilder, waitingBuilders } from "./BuilderChoice.ts";
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";

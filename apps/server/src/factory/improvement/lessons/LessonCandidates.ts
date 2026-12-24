@@ -1,7 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 lesson keys.
 import * as NodeCrypto from "node:crypto";
 
-import type { FactoryRunId, ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

@@ -5,7 +5,6 @@
  */
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import {
-  FactoryAuthoringError,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
@@ -13,7 +12,8 @@ import {
   FactoryStepId,
   FactoryRunId,
   FactoryWaitId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import {
   FACTORY_COORDINATOR_EMITTER_PREFIX,
   FACTORY_WAIT_THRESHOLDS,

@@ -1,11 +1,11 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   DryRunReport,
   DryRunId,
-  ProjectId,
   DryRunTarget,
   FactoryAuthoringError,
   WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";

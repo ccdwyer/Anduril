@@ -1,15 +1,13 @@
 // Agent steps in a linked environment: the same three operations, as that environment's T3 tools.
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   OrchestratorMcpFailure,
   OrchestratorMcpThreadInterruptResult,
   OrchestratorMcpThreadListResult,
   OrchestratorMcpThreadReadResult,
   OrchestratorMcpThreadSendResult,
   OrchestratorMcpThreadWaitResult,
-  RunId,
-} from "@t3tools/contracts";
-import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+} from "@t3tools/contracts/orchestratorMcp";
 import {
   fileBasename,
   isWindowsDrivePath,
@@ -34,6 +32,8 @@ import {
   WorkflowAgentError,
   type WorkflowAgents,
 } from "./WorkflowAgents.ts";
+import { RunId } from "@t3tools/contracts/baseSchemas";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 
 // A run acts for whoever owns this environment, not for an agent with modes of its own, so the
 // only ceiling on what it starts there is the access the link was paired with.

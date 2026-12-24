@@ -1,10 +1,9 @@
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   SteeringDetectionGap,
   SteeringUnheldMessage,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import { part, plural, useGT } from "gt-react";
 
 import type { FactoryComposerSnapshot } from "./factoryComposerModel";

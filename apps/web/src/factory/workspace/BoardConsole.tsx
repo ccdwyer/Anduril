@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { restartIntakeWorkItem } from "../intake/intakeRpc";
 import { ticketBuildRenderer } from "../preview/TryBuild";
 import { FeatureTickets } from "./FeatureTickets";

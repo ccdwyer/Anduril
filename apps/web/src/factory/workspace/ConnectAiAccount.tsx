@@ -1,4 +1,4 @@
-import type { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 
 import { openComputerSetup } from "../../components/onboarding/ComputerSetupHost";

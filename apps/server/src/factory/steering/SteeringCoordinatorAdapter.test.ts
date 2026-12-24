@@ -1,6 +1,6 @@
 import { assert, it } from "@effect/vitest";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -11,10 +11,12 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryWaitId,
+} from "@t3tools/contracts/factory";
+import {
   SteeringAuthorId,
   SteeringEffectKey,
   SteeringHoldId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

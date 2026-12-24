@@ -1,12 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import type { Command } from "effect/cli";
+import type * as Command from "effect/cli/Command";
 
 import { makeCli } from "../binCli.ts";
 import { FeedbackToolkit } from "../mcp/toolkits/feedback/tools.ts";
 import { FeedbackInput, resolveFeedbackSubject } from "./FeedbackReport.ts";
+import * as Schema from "effect/Schema";
 
 const listedPaths = (command: Command.Command.Any, prefix: string): ReadonlyArray<string> => {
   const path = prefix === "" ? command.name : `${prefix} ${command.name}`;

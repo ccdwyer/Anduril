@@ -4,7 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { ArtifactId, ProjectId, SteeringAuthorId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

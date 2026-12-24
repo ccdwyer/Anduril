@@ -1,10 +1,10 @@
 import {
   type DryRunTarget,
   FactoryAuthoringError,
-  FactoryTemplateError,
   type PublishedWorkflowRecord,
   type WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { FactoryTemplateError } from "@t3tools/contracts/factoryPromptTemplates";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

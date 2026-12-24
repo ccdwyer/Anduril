@@ -1,10 +1,9 @@
+import type { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
-  CommandId,
-  EnvironmentId,
-  FactoryRequestId,
   SteeringFailedStopView,
   SteeringStopHoldView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent, useState } from "react";

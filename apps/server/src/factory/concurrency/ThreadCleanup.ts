@@ -3,7 +3,7 @@
  * and archives through the orchestrator. Nothing here deletes, and nothing runs on its own: a person
  * or a tool calls it. Every archive is logged so it can be listed and undone.
  */
-import { CommandId, ThreadId } from "@t3tools/contracts";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

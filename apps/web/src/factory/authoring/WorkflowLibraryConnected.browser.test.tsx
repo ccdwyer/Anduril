@@ -1,19 +1,23 @@
 import { confirmDialogsFor } from "../../confirmDialog";
 import "../../index.css";
 import {
-  createIntakeWorkflow,
   EnvironmentId,
-  FactoryAuthoringError,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  createIntakeWorkflow,
+  FactoryAuthoringError,
   WorkflowDraftId,
   type FactoryAuthoringSaveDraftInput,
-  type FactoryRolesListProjectMembersResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
 import * as Cause from "effect/Cause";
 import { RegistryContext } from "@effect/atom-react";
-import { type Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

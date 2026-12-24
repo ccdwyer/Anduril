@@ -6,23 +6,27 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  ArtifactBinding,
+  ArtifactId,
+  BlockedCause,
+  CriterionSpec,
+} from "@t3tools/contracts/factoryEvidence";
 import {
-  TrimmedNonEmptyString,
   parsePersonLook,
   parseWebExpectation,
   webStepSentence,
   briefNamesAction,
   briefSuggestsRemoval,
-  type ArtifactBinding,
-  type ArtifactId,
-  type BlockedCause,
-  type CriterionSpec,
-  type PluginManifest,
-  type VerifierCriterionObservation,
-  type VerifierRunInput,
-  type VerifierRunOutput,
-  type WebVerifierPresetConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import type {
+  PluginManifest,
+  VerifierCriterionObservation,
+  VerifierRunInput,
+  VerifierRunOutput,
+  WebVerifierPresetConfig,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

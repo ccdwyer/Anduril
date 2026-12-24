@@ -1,12 +1,12 @@
 import "../../index.css";
 
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   FactorySteeringSetControlRefused,
   type SteeringGetControlResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

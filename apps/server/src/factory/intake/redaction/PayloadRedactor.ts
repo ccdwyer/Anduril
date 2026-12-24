@@ -1,11 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 hashing of canonical payloads for ExternalPayloadRef.
 import * as NodeCrypto from "node:crypto";
 
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   MAX_INTAKE_IDENTIFIER_LENGTH,
-  TrimmedNonEmptyString,
   type ExternalPayloadRef,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 import * as Context from "effect/Context";
 import * as Layer from "effect/Layer";

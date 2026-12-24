@@ -1,6 +1,7 @@
 import * as NodeURL from "node:url";
 
-import type { ProjectId, SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 
 /**
  * Milestone F (`F-3`) Access Boundary Test Suite Entry Point.

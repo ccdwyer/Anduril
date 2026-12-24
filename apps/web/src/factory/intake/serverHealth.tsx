@@ -1,5 +1,6 @@
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import type { EnvironmentId, FactoryFleetListWorkersResult, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryFleetListWorkersResult } from "@t3tools/contracts/factoryFleet";
 import { Link } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import type { ReactNode } from "react";

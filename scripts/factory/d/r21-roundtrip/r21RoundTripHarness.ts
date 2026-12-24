@@ -10,8 +10,9 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   TrustedActionId,
   WorkflowDefId,
   WorkflowDefinitionV1,
@@ -22,7 +23,8 @@ import {
   type WorkflowNodeLayout,
   type WorkflowValidationIssue,
   type WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Schema from "effect/Schema";
 
 /**

@@ -1,18 +1,17 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 manifest digests and unique manifest IDs.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   type DataSplitRole,
   FactoryImprovementError,
-  FactoryRunId,
-  ProjectId,
-  Sha256Hex,
   type SplitEntityKind,
   SplitManifestId,
   type SplitManifestView,
   type SplitMemberEntry,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

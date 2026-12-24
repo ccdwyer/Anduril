@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { type FactorySetupAction, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactorySetupAction } from "@t3tools/contracts/factorySetup";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -7,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Ref from "effect/Ref";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SetupGrants from "./SetupGrants.ts";
@@ -34,7 +35,7 @@ const uses = Effect.flatMap(
 const started = (
   options: {
     readonly action?: FactorySetupAction;
-    readonly threadRefusal?: Effect.Effect<string | null, SqlError, SqlClient.SqlClient>;
+    readonly threadRefusal?: Effect.Effect<string | null, SqlError.SqlError, SqlClient.SqlClient>;
   } = {},
 ) =>
   Effect.gen(function* () {

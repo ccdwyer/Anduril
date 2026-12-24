@@ -3,15 +3,15 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_INTAKE_WS_METHODS,
   type FactoryIntakeRestartWorkItemInput,
   type FactoryIntakeSetWorkItemKindInput,
   type FactoryIntakeSubmitManualPushInput,
   type FactoryIntakeTriggerPollNowInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryIntake";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { connectionAtomRuntime } from "../../connection/runtime";

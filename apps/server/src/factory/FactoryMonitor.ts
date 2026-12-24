@@ -1,3 +1,4 @@
+import type { ProviderSessionId, ThreadId, TurnItemId } from "@t3tools/contracts/baseSchemas";
 import type {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -8,10 +9,7 @@ import type {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProviderSessionId,
-  ThreadId,
-  TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";

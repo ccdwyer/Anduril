@@ -3,6 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import * as NodePath from "@effect/platform-node/NodePath";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FACTORY_REPOSITORY_PLUGIN,
   FactoryPluginError,
@@ -10,8 +11,7 @@ import {
   type FactoryRepositorySetup,
   type PluginManifest,
   type PluginProjectBinding,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

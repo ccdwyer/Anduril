@@ -1,17 +1,19 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  FactoryIntakeError,
-  FactoryRequestId,
   type FactoryIdeationAcceptVersionInput,
   type FactoryIdeationQuestionView,
   type FactoryIdeationSessionView,
   type FactoryIdeationSubmitAnswersInput,
-  type FactoryIntakeSubmitManualPushInput,
   encodeVisibleAnswer,
   parsePersonLook,
-  ProjectId,
-  SteeringAuthorId,
   visibleCriterion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import {
+  FactoryIntakeError,
+  type FactoryIntakeSubmitManualPushInput,
+} from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { approvedSubmitInput } from "@t3tools/shared/factoryApprovedSubmission";
 import { describe, expect, it } from "@effect/vitest";
 

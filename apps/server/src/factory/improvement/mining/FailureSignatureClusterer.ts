@@ -1,19 +1,16 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 cluster IDs.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
 import {
-  AttributableRunOutcome,
   FactoryImprovementError,
-  FactoryRequestId,
-  FactoryRunId,
   FailureClusterId,
   type FailureClusterView,
-  ProjectId,
-  type ProviderFamily,
-  RunOutcomeId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import { AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
+import type { ProviderFamily } from "@t3tools/contracts/factoryProviders";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -3,24 +3,23 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   AuthSessionId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRunId } from "@t3tools/contracts/factory";
+import {
   CaptureSourceId,
-  FactoryIntentRevision,
-  FactoryRunId,
   LIVE_VIEWING_TRIAL_TARGET_P95_MS,
   type LiveViewingFrameMeta,
   LiveViewingSessionId,
   type LiveViewingSessionView,
-  NonNegativeInt,
-  ProjectId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
@@ -32,7 +31,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../../config.ts";

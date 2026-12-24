@@ -1,10 +1,7 @@
-import {
-  FactoryMemoryError,
-  type FactoryProjectRole,
-  NonNegativeInt,
-  type ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { NonNegativeInt, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryMemoryError } from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

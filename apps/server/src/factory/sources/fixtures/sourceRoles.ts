@@ -1,10 +1,6 @@
-import {
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type ProjectAccessCheck,
-  type ProjectMemberEntry,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ProjectAccessCheck, ProjectMemberEntry } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

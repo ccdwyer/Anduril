@@ -3,10 +3,10 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   FACTORY_EXECUTION_WS_METHODS,
-  FactoryRequestId,
-  type EnvironmentId,
   type FactoryExecutionCheckPrInput,
   type FactoryExecutionDeliverMergedPrInput,
   type FactoryExecutionLocalInput,
@@ -17,8 +17,8 @@ import {
   type FactoryExecutionRevertRunInput,
   type FactoryExecutionSettleUnresolvedDispatchInput,
   type FactoryExecutionVerifyHeadInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryExecution";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { refreshOnFactoryChange } from "../inbox/inboxRpc";

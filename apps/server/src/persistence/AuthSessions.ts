@@ -11,10 +11,10 @@ import {
   AuthAdministrativeClientScopes,
   AuthClientMetadataDeviceType,
   AuthEnvironmentScopes,
-  AuthSessionId,
-  AuthSessionRevocationReason,
   ServerAuthSessionMethod,
-} from "@t3tools/contracts";
+  AuthSessionRevocationReason,
+} from "@t3tools/contracts/auth";
+import { AuthSessionId } from "@t3tools/contracts/baseSchemas";
 
 import {
   type AuthSessionRepositoryError,
@@ -44,6 +44,7 @@ export const AuthSessionRecord = Schema.Struct({
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revocationReason: Schema.optionalKey(AuthSessionRevocationReason),
+  proofKeyThumbprint: Schema.NullOr(Schema.String),
 });
 export type AuthSessionRecord = typeof AuthSessionRecord.Type;
 
@@ -168,6 +169,7 @@ const AuthSessionDbRow = Schema.Struct({
   expiresAt: Schema.DateTimeUtcFromString,
   lastConnectedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
   revokedAt: Schema.NullOr(Schema.DateTimeUtcFromString),
+  proofKeyThumbprint: Schema.NullOr(Schema.String),
 });
 
 const AuthSessionRawDbRow = Schema.Struct({
@@ -186,6 +188,7 @@ const AuthSessionRawDbRow = Schema.Struct({
   lastConnectedAt: Schema.Unknown,
   revokedAt: Schema.Unknown,
   revocationReason: Schema.Unknown,
+  proofKeyThumbprint: Schema.Unknown,
 });
 
 const isRevocationReason = Schema.is(AuthSessionRevocationReason);
@@ -210,6 +213,7 @@ function toAuthSessionRecord(row: typeof AuthSessionDbRow.Type): AuthSessionReco
     lastConnectedAt: row.lastConnectedAt,
     revokedAt: row.revokedAt,
     ...(isRevocationReason(row.revocationReason) ? { revocationReason: row.revocationReason } : {}),
+    proofKeyThumbprint: row.proofKeyThumbprint,
   };
 }
 
@@ -295,7 +299,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          revocation_reason AS "revocationReason"
+          revocation_reason AS "revocationReason",
+          proof_key_thumbprint AS "proofKeyThumbprint"
         FROM auth_sessions
         WHERE session_id = ${sessionId}
       `,
@@ -340,7 +345,8 @@ export const make = Effect.gen(function* () {
           expires_at AS "expiresAt",
           last_connected_at AS "lastConnectedAt",
           revoked_at AS "revokedAt",
-          revocation_reason AS "revocationReason"
+          revocation_reason AS "revocationReason",
+          proof_key_thumbprint AS "proofKeyThumbprint"
         FROM auth_sessions
         WHERE revoked_at IS NULL
           AND (expires_at > ${now} OR ${sql.in("session_id", connectedSessionIds)})

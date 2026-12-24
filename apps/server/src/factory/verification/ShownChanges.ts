@@ -1,4 +1,7 @@
-import type { FactoryCheckComparison, FactoryUnprovenChange } from "@t3tools/contracts";
+import type {
+  FactoryCheckComparison,
+  FactoryUnprovenChange,
+} from "@t3tools/contracts/factoryIntake";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

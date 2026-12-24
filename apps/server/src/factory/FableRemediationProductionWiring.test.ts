@@ -5,14 +5,15 @@ import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  ArtifactId,
-  AuthOrchestrationOperateScope,
   AuthSessionId,
-  AuthOrchestrationReadScope,
-  CaptureSourceId,
   CommandId,
-  CriterionId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -21,16 +22,17 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  type OrchestrationV2StoredEvent,
-  ProjectId,
-  SlotId,
+} from "@t3tools/contracts/factory";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { SlotId } from "@t3tools/contracts/factoryFleet";
+import { CaptureSourceId } from "@t3tools/contracts/factoryLiveViewing";
+import {
   SteeringAuthorId,
-  SteeringCommandId,
   SteeringDecisionId,
   SteeringEffectKey,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";

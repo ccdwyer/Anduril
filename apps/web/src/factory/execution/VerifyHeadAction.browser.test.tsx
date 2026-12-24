@@ -1,5 +1,5 @@
 import "../../index.css";
-import { FactoryVerifyHeadRun } from "@t3tools/contracts";
+import { FactoryVerifyHeadRun } from "@t3tools/contracts/factoryExecution";
 import * as Schema from "effect/Schema";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

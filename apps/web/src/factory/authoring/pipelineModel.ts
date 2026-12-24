@@ -1,4 +1,5 @@
-import { TrimmedNonEmptyString, WorkflowNodeId, type WorkflowGraphEdge } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { WorkflowNodeId, type WorkflowGraphEdge } from "@t3tools/contracts/factoryAuthoring";
 
 import {
   addCanvasNode,

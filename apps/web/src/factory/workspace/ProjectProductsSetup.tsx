@@ -1,11 +1,8 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  FACTORY_PRODUCTS_PLUGIN,
-  type EnvironmentId,
-  type FactoryProducts,
-  type FactoryRolesListProjectMembersResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_PRODUCTS_PLUGIN, type FactoryProducts } from "@t3tools/contracts/factoryPlugins";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useId, useState } from "react";
 import { Button } from "../../components/ui/button";

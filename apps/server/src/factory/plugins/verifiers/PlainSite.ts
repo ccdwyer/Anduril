@@ -3,7 +3,11 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
-import { PLAIN_SITE, type PlainSiteReason, type PlainSiteRefusal } from "@t3tools/contracts";
+import {
+  PLAIN_SITE,
+  type PlainSiteReason,
+  type PlainSiteRefusal,
+} from "@t3tools/contracts/factoryPlugins";
 import { gitEnvironment, resolveGit } from "../../verification/TrustedTools.ts";
 
 /** Starts with a dot, so the copy never contains itself. */

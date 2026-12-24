@@ -1,16 +1,15 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { ManagedPolicySummary } from "@t3tools/contracts/managedPolicy";
+import type { OrchestrationV2Run } from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { isProviderAvailable, type ServerProvider } from "@t3tools/contracts/server";
 import {
   ClaudeSettings,
   resolveReportedProviderEnabled,
   type ServerSettings,
-  type ManagedPolicySummary,
-  ProjectId,
-  ProviderInstanceId,
-  SteeringAuthorId,
-  isProviderAvailable,
-  type OrchestrationV2Run,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/settings";
 import { compareSemverVersions } from "@t3tools/shared/semver";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

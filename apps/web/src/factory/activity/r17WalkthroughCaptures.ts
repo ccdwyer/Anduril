@@ -1,5 +1,5 @@
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
-import { type FactoryEvent, FactoryWaitClass } from "@t3tools/contracts";
+import { type FactoryEvent, FactoryWaitClass } from "@t3tools/contracts/factory";
 import { FACTORY_TURN_STARTED, foldFactoryEvents } from "@t3tools/shared/factoryActivity";
 import * as Schema from "effect/Schema";
 

@@ -1,6 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory SHA-256 helpers for D test fakes.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
   DryRunId,
   type DryRunFakeEffectReceipt,
@@ -8,17 +10,7 @@ import {
   type DryRunStepTrace,
   type EditorRoleSummary,
   FactoryAuthoringError,
-  type FactoryProjectRole,
-  FactoryRunId,
-  FactoryTemplateError,
-  type ManagedPromptTemplateId,
-  type ProjectAccessAction,
-  type ProjectId,
-  type PromptRunPin,
-  type PromptTemplateVersionRecord,
   type PublishedWorkflowRecord,
-  type Sha256Hex,
-  SteeringAuthorId,
   type TrustedActionDescriptor,
   type TrustedActionId,
   WorkflowDefId,
@@ -31,7 +23,16 @@ import {
   type WorkflowStructuralDiffEntry,
   type WorkflowValidationIssue,
   type WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
+  FactoryTemplateError,
+  type ManagedPromptTemplateId,
+  type PromptRunPin,
+  type PromptTemplateVersionRecord,
+} from "@t3tools/contracts/factoryPromptTemplates";
+import type { FactoryProjectRole, ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

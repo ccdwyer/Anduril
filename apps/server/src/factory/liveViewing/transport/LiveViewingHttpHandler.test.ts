@@ -5,27 +5,24 @@ import * as NodeHttp from "node:http";
 import { makeSfu, sfuConfig, videoOnly } from "./Sfu.ts";
 
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  AuthSessionId,
   CaptureSourceId,
-  FactoryRunId,
   type LiveViewingFrameMeta,
   LiveViewingSessionId,
   MediaGrantId,
   type LiveViewingSessionView,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Clock from "effect/Clock";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../../auth/SessionStore.ts";

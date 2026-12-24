@@ -15,11 +15,11 @@ import { canSubmitWork, permittedMemberProjects } from "../../roles/ProjectAcces
 import { meetsGateRole } from "../../roles/GatePolicy.ts";
 import { isProjectRoot } from "../../roles/RequestRoot.ts";
 import { chatRequestAdmission } from "../ChatExecutionAccess.ts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
   FactoryIntakeError,
   nextIntakeRestartKey,
-  FactoryProjectRole,
   type FactoryIntakeGetWorkItemInput,
   type FactoryIntakeGetWorkItemResult,
   type FactoryIntakeListCursorsInput,
@@ -35,12 +35,14 @@ import {
   type FactoryIntakeSetWorkItemKindInput,
   type FactoryIntakeSetWorkItemKindResult,
   type FactoryWorkItemOperation,
-  type ProjectAccessAction,
-  ProjectId,
   type WorkItemId,
+} from "@t3tools/contracts/factoryIntake";
+import {
+  FactoryProjectRole,
+  type ProjectAccessAction,
   type ProjectPrincipal,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import { buildLocations, waitingBuilders } from "../../distributed/BuilderChoice.ts";

@@ -1,18 +1,17 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
 import {
   FactoryIntakeError,
   MANUAL_PM_PUSH_OCCURRENCE_KEY,
-  createIntakeWorkflow,
-  type EnvironmentId,
   type FactoryIntakeSubmitManualPushInput,
-  type FactoryRequestId,
   type FactoryWorkItem,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useContext, type ReactNode } from "react";

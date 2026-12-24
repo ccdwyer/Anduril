@@ -1,17 +1,19 @@
 import { FactoryC1Panels } from "../fleet/FactoryC1Panels";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
-  FACTORY_NOTIFICATIONS_PLUGIN,
   TrimmedNonEmptyString,
   type EnvironmentId,
   type ProjectId,
-  type ProjectPrincipal,
+} from "@t3tools/contracts/baseSchemas";
+import type { IntakeCursorState } from "@t3tools/contracts/factoryIntake";
+import {
+  FACTORY_NOTIFICATIONS_PLUGIN,
   type PluginManifest,
   type PluginProjectBinding,
   type FactoryPluginsBindProjectInput,
-  type IntakeCursorState,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryPlugins";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react";
 import { ArrowDownLeftIcon, ArrowUpRightIcon, RefreshCwIcon } from "lucide-react";
 import { useContext, useState } from "react";

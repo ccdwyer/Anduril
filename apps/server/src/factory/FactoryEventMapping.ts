@@ -2,9 +2,11 @@ import {
   FactoryEventKind,
   FactoryEventPayload,
   type FactoryWaitClass,
-  type OrchestrationV2StoredEvent,
-  type OrchestrationV2TurnItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type {
+  OrchestrationV2StoredEvent,
+  OrchestrationV2TurnItem,
+} from "@t3tools/contracts/orchestrationV2";
 import { FACTORY_WAIT_THRESHOLDS } from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
 import * as Schema from "effect/Schema";

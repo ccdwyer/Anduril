@@ -6,9 +6,8 @@ import {
   AuthFilesystemReadScope,
   AuthFilesystemWriteScope,
   AuthTerminalOperateScope,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { useGT } from "gt-react";
 import { MonitorCheckIcon } from "lucide-react";
 import { lazy, Suspense } from "react";

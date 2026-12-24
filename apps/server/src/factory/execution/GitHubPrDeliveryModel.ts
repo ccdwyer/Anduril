@@ -1,13 +1,14 @@
+import type { FactoryIntentRevision } from "@t3tools/contracts/factory";
 import {
   FactoryGitHubIssue,
   type FactoryGitHubObservation,
   FactoryExecutionReviewRequirementRefusal,
-  type FactoryIntentRevision,
-  type FactoryCheckComparison,
-  type FactoryUnprovenChange,
-  type SteeringAuthorId,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import type {
+  FactoryCheckComparison,
+  FactoryUnprovenChange,
+} from "@t3tools/contracts/factoryIntake";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 
 import { parseGitRemoteRepository } from "@t3tools/shared/git";
 

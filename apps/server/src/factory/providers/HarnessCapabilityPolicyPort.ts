@@ -1,11 +1,11 @@
-import {
-  type CompatibilityMatrixRow,
-  type FactoryAgentRole,
-  type HarnessCapabilityProfile,
-  type ProviderFamily,
-  type QualificationTrack,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
+import type {
+  CompatibilityMatrixRow,
+  FactoryAgentRole,
+  HarnessCapabilityProfile,
+  ProviderFamily,
+  QualificationTrack,
+} from "@t3tools/contracts/factoryProviders";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

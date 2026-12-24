@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  ThreadId,
-  type FactoryRequestId,
-  type FactoryWorkItem,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { CommandId, ThreadId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryWorkItem } from "@t3tools/contracts/factoryIntake";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

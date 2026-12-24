@@ -3,13 +3,13 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringSend } from "@t3tools/contracts/factorySteering";
 import {
-  type EnvironmentId,
   FACTORY_STEERING_WS_METHODS,
-  type SteeringSend,
   type SteeringSetControlInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factorySteeringRpc";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { factoryActivityEnvironment } from "../activity/state";

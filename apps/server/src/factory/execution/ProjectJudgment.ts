@@ -1,9 +1,6 @@
-import {
-  FACTORY_PRODUCTS_PLUGIN,
-  PROJECT_CHECKS,
-  FactoryIntakeError,
-  ProjectJudgment,
-} from "@t3tools/contracts";
+import { ProjectJudgment } from "@t3tools/contracts/factoryExecution";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import { FACTORY_PRODUCTS_PLUGIN, PROJECT_CHECKS } from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";

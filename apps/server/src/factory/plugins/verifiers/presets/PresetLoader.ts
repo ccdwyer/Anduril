@@ -3,7 +3,7 @@ import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves preset file paths relative to repo root.
 import * as NodePath from "node:path";
 
-import { VerifierPresetConfig } from "@t3tools/contracts";
+import { VerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

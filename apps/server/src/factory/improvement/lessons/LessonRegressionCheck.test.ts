@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryImprovementError, type ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryImprovementError } from "@t3tools/contracts/factoryImprovement";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";

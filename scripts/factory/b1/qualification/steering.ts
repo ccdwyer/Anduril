@@ -4,7 +4,7 @@
  * report. Rules: Fable 2026-12-06 20:08 (send-time rule, five conditions), 20:17 (compaction
  * bound) and 20:26 UTC (no device tool, no outbound effect, amended condition 5).
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { claudeCodeVersionLine } from "./report.ts";
 import type { StopEvidence } from "./stops.ts";

@@ -1,7 +1,8 @@
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryRolesEnvironment } from "../fleet/fleetRpc";
 import { factoryIntakeEnvironment } from "../intake/intakeRpc";
-import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 
 /**
  * Whether an empty planning chat has no request yet. The ordinary chat box there would start an

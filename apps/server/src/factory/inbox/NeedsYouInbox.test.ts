@@ -1,11 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  FactoryRequestId,
-  type FactoryWorkItemOperation,
-  ProjectId,
-  type ProjectMemberEntry,
-  WorkItemId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { type FactoryWorkItemOperation, WorkItemId } from "@t3tools/contracts/factoryIntake";
+import type { ProjectMemberEntry } from "@t3tools/contracts/factoryRoles";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

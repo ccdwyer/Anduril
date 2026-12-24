@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryIntakeError,
   type FactoryIntakeGetWorkItemInput,
@@ -14,6 +15,8 @@ import {
   type FactoryIntakeRestartWorkItemResult,
   type FactoryIntakeSetWorkItemKindInput,
   type FactoryIntakeSetWorkItemKindResult,
+} from "@t3tools/contracts/factoryIntake";
+import {
   FactoryWorkflowCompError,
   type FactoryWorkflowsCancelNodeInput,
   type FactoryWorkflowsCancelNodeResult,
@@ -21,8 +24,7 @@ import {
   type FactoryWorkflowsGetCompositionTreeResult,
   type FactoryWorkflowsListPilotWorkflowsInput,
   type FactoryWorkflowsListPilotWorkflowsResult,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

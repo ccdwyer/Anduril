@@ -1,13 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import type {
-  EnvironmentId,
   FactoryTeamCommand,
   FactoryTeamPause,
   FactoryTeamResponse,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryTeamRequests";
 import { useGT } from "gt-react";
 import { HistoryIcon, MonitorIcon, NetworkIcon, PlusIcon } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";

@@ -1,11 +1,9 @@
 import { Link } from "@tanstack/react-router";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  FACTORY_BUILDER_MODEL_PLUGIN,
-  type EnvironmentId,
-  type FactoryRolesListProjectMembersResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_BUILDER_MODEL_PLUGIN } from "@t3tools/contracts/factoryPlugins";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useAtomValue } from "@effect/atom-react";
 import { factoryAuthoringEnvironment } from "../authoring/authoringRpc";
 import { publishSecondReview } from "../authoring/IntakeStarter";
@@ -18,7 +16,7 @@ import { ConnectAiAccount } from "./ConnectAiAccount";
 import { ModelPriceSetup } from "./ModelPriceSetup";
 import { saveConnection } from "./connectionRpc";
 import { environmentProvidersIgnoringCheckedAtAtom } from "../../state/server";
-import { providerAuthLabel } from "../../components/settings/providerStatus";
+import { providerAuthLabel } from "@t3tools/client-runtime/provider-status";
 import { RedactedSensitiveText } from "../../components/settings/RedactedSensitiveText";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;

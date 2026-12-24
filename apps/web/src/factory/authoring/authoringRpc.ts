@@ -3,19 +3,21 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_AUTHORING_WS_METHODS,
-  FACTORY_TEMPLATE_WS_METHODS,
   type FactoryAuthoringExportDefinitionInput,
   type FactoryAuthoringPublishDraftInput,
   type FactoryAuthoringRollbackVersionInput,
   type FactoryAuthoringRunDryRunInput,
   type FactoryAuthoringSaveDraftInput,
   type FactoryAuthoringValidateDefinitionInput,
+} from "@t3tools/contracts/factoryAuthoring";
+import {
+  FACTORY_TEMPLATE_WS_METHODS,
   type FactoryTemplatesCreateVersionInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryPromptTemplates";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 

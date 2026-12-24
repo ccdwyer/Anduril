@@ -2,13 +2,13 @@ import { installedTool, hostToolEnvironment } from "../../../verification/Truste
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs configurable adb / emulator / agent-device commands for local Android Emulator verification.
 import * as NodeChildProcess from "node:child_process";
 
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
 import type {
   AndroidVerifierPresetConfig,
-  CriterionSpec,
   MobileScreenMarker,
   MobileSetupStep,
   VerifierLoginConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

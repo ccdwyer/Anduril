@@ -2,23 +2,23 @@
 import * as NodeCrypto from "node:crypto";
 
 import {
-  type ArtifactId,
-  type DecisionConflictPair,
-  type DecisionRetrievalResult,
-  FactoryIntentRevision,
-  FactoryMemoryError,
-  type FactoryProjectRole,
-  type MemoryProtectionLevel,
   NonNegativeInt,
   ProjectId,
-  type ScopedDecisionItem,
-  type ScopedDecisionState,
-  type Sha256Hex,
-  SteeringAuthorId,
-  SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { ArtifactId, Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
+  type DecisionConflictPair,
+  type DecisionRetrievalResult,
+  FactoryMemoryError,
+  type MemoryProtectionLevel,
+  type ScopedDecisionItem,
+  type ScopedDecisionState,
+} from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -8,13 +8,13 @@ import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins normalized workspace and slot teardown paths.
 import * as NodePath from "node:path";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ProjectId,
   SlotId,
   SlotPoolKind,
   WorkerIsolationMode,
   WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

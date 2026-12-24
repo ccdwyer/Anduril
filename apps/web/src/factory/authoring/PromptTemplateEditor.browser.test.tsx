@@ -2,11 +2,11 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
   TrimmedNonEmptyString,
-  type PromptTemplateVersionRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { PromptTemplateVersionRecord } from "@t3tools/contracts/factoryPromptTemplates";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import "../../index.css";

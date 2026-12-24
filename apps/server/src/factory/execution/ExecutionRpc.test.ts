@@ -1,18 +1,16 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
 import {
   FactoryExecutionCheckPrInput,
   FactoryExecutionGetCorrelationResult,
-  FactoryIntentRevision,
   FactoryKnownExecutionStatus,
   FactoryKnownManifestStatus,
   FactoryKnownCandidateVerificationStatus,
-  ProjectId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  TrimmedNonEmptyString,
   type FactoryCandidateReverifyReason,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";

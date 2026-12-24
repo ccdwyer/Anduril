@@ -1,19 +1,16 @@
 import "../../index.css";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { APPROVED_WITHOUT_NOTE } from "@t3tools/contracts/factoryDecisionsRpc";
 import {
-  APPROVED_WITHOUT_NOTE,
-  EnvironmentId,
   FactoryExecutionError,
-  FactoryRequestId,
-  LOOK_WAITS,
-  lookSentence,
-  ProjectId,
-  ThreadId,
   type FactoryGitHubObservation,
   type FactoryCandidateReverifyReason,
   type FactoryBugfixProofView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import { LOOK_WAITS, lookSentence } from "@t3tools/contracts/factoryIdeation";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -52,7 +49,7 @@ const state = vi.hoisted(() => ({
   /** The sentences only a person can judge. */
   looks: [] as string[],
   release: false,
-  projectChecks: [] as Array<import("@t3tools/contracts").ProjectCheck>,
+  projectChecks: [] as Array<import("@t3tools/contracts/factoryExecution").ProjectCheck>,
   retryCheck: vi.fn(),
   rerun: vi.fn(),
   opened: false,

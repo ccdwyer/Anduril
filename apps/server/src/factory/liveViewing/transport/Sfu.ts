@@ -3,8 +3,8 @@ import * as NodeCrypto from "node:crypto";
 import type {
   LiveViewingSessionId,
   LiveViewingSessionView,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

@@ -1,9 +1,9 @@
 import {
   PLAIN_SITE,
-  type FactoryRolesListProjectMembersResult,
   type PlainSiteReason,
   type PlainSiteRefusal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
 import { useGT } from "gt-react";
 
 type Setup = NonNullable<FactoryRolesListProjectMembersResult["readiness"]>;

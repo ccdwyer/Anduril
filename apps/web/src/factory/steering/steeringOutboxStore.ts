@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryRequestId, ThreadId } from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import { create } from "zustand";
 
 import type { SteeringComposerSelection } from "./steeringComposer.logic";

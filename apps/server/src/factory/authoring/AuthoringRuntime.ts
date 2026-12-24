@@ -1,6 +1,6 @@
 import { REVIEW_NODE_ID, starterReview } from "@t3tools/shared/factoryWorkflowProposals";
 import { canonicalDefinitionSha256 } from "./registry/CanonicalSerializer.ts";
-import { FactoryAuthoringError } from "@t3tools/contracts";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

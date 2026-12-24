@@ -1,4 +1,5 @@
-import type { PromptTemplateVersionRecord, Sha256Hex } from "@t3tools/contracts";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { PromptTemplateVersionRecord } from "@t3tools/contracts/factoryPromptTemplates";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

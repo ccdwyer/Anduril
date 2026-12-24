@@ -6,7 +6,8 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { canonicalizeJsonValue, sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
-import { createIntakeWorkflow, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import { makeFakeWorkflowDefinitionStore } from "../authoring/fakes/FakeAuthoringPorts.ts";

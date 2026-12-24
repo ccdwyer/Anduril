@@ -1,9 +1,5 @@
-import type {
-  ComputerSetupCommand,
-  ComputerSetupResponse,
-  EnvironmentId,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ComputerSetupCommand, ComputerSetupResponse } from "@t3tools/contracts/computerSetup";
 
 import { useGT } from "gt-react";
 import { CheckCircle2Icon, CircleAlertIcon, ExternalLinkIcon } from "lucide-react";

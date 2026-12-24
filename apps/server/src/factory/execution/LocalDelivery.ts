@@ -3,12 +3,9 @@ import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  FactoryRequestId,
-  type FactoryWorkItem,
-  CHAT_RELEASE_DECISION_SUFFIX,
-  nextIntakeRestartKey,
-} from "@t3tools/contracts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { type FactoryWorkItem, nextIntakeRestartKey } from "@t3tools/contracts/factoryIntake";
+import { CHAT_RELEASE_DECISION_SUFFIX } from "@t3tools/contracts/factoryRoles";
 import { nameWorkItems } from "../intake/core/RequestName.ts";
 import { ReadOnlyRecoveryGuardPort } from "../ops/backup/ReadOnlyRecoveryGuardPort.ts";
 import { localDeliveryIntent } from "./LocalDeliveryIntent.ts";

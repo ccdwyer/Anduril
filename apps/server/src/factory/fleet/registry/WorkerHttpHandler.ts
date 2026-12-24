@@ -1,5 +1,10 @@
 import {
-  CheckpointOpenWait,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -8,19 +13,18 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import { CheckpointOpenWait } from "@t3tools/contracts/factoryCheckpoints";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
   LeaseId,
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  Sha256Hex,
   SlotId,
   SlotPoolKind,
-  TrimmedNonEmptyString,
   WorkerCapability,
   WorkerId,
   WorkerIsolationMode,
   type LeaseRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

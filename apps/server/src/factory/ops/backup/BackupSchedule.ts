@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeURL from "node:url";
 import * as NodePath from "node:path";
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { BackupStatus, type BackupCommand } from "@t3tools/contracts";
+import { BackupStatus, type BackupCommand } from "@t3tools/contracts/computerSetup";
 import * as Clock from "effect/Clock";
 import * as Schedule from "effect/Schedule";
 import * as Effect from "effect/Effect";

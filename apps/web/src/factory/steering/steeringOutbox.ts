@@ -1,4 +1,5 @@
-import type { CommandId, SteeringSend } from "@t3tools/contracts";
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringSend } from "@t3tools/contracts/factorySteering";
 
 import type {
   SteeringCommandRecord,

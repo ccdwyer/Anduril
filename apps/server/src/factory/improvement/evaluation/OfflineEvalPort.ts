@@ -3,7 +3,7 @@ import type {
   OfflineEvalId,
   OfflineEvalReport,
   ProposalId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

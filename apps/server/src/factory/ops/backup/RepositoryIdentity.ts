@@ -5,7 +5,7 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import type * as NodeSqlite from "node:sqlite";
 import * as NodeUtil from "node:util";
-import { FACTORY_REPOSITORY_PLUGIN } from "@t3tools/contracts";
+import { FACTORY_REPOSITORY_PLUGIN } from "@t3tools/contracts/factoryPlugins";
 import { normalizeGitRemoteUrl } from "@t3tools/shared/git";
 import { restoredFolder } from "@t3tools/shared/path";
 import { resolveGit } from "../../verification/TrustedTools.ts";

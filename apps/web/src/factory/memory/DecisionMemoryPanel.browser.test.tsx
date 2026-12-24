@@ -1,15 +1,13 @@
 import {
-  type DecisionRetrievalResult,
   EnvironmentId,
-  FactoryIntentRevision,
   NonNegativeInt,
   ProjectId,
-  type ScopedDecisionItem,
-  SteeringAuthorId,
-  SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { DecisionRetrievalResult, ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -1,12 +1,11 @@
-import {
-  PositiveInt,
-  TrimmedNonEmptyString,
-  type DetachedCancellationPolicy,
-  type PilotWorkflowSummary,
-  type SlotHandoffMode,
-  type WorkflowBudget,
-  type WorkflowPin,
-} from "@t3tools/contracts";
+import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  DetachedCancellationPolicy,
+  PilotWorkflowSummary,
+  SlotHandoffMode,
+  WorkflowBudget,
+  WorkflowPin,
+} from "@t3tools/contracts/factoryWorkflows";
 
 /**
  * C2-12 frozen pilot composed workflow definitions handed off to Milestone D (`R21`).

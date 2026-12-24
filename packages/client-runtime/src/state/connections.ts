@@ -1,9 +1,9 @@
-import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
+import type { EnvironmentId as EnvironmentIdType } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";
 import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
@@ -20,6 +20,8 @@ import {
   environmentSessionGenerationAtom,
   followStreamInEnvironment,
 } from "./runtime.ts";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import * as Cause from "effect/Cause";
 
 export interface EnvironmentCatalogState {
   readonly isReady: boolean;

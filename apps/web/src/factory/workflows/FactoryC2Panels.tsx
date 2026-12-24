@@ -1,15 +1,11 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { toServerClock } from "@t3tools/client-runtime/clock";
-import {
-  type EnvironmentId,
-  type FactoryIntakeTriggerPollNowInput,
-  type FactoryRequestId,
-  type FactoryWorkflowsCancelNodeInput,
-  PositiveInt,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, PositiveInt, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryIntakeTriggerPollNowInput } from "@t3tools/contracts/factoryIntake";
+import type { FactoryWorkflowsCancelNodeInput } from "@t3tools/contracts/factoryWorkflows";
 import { PAGE } from "@t3tools/shared/factoryInbox";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 

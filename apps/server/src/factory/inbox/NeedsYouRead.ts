@@ -1,10 +1,7 @@
-import {
-  decisionGateRole,
-  type FactoryNeedsYou,
-  FactoryProjectRole,
-  type FactoryWorkItemOperation,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryNeedsYou } from "@t3tools/contracts/factoryInbox";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
+import { decisionGateRole, FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

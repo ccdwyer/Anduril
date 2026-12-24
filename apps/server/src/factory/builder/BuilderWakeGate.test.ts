@@ -7,27 +7,28 @@ import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- the guard test scans the source tree synchronously.
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   AuthSessionId,
   CommandId,
   EnvironmentId,
   EventId,
-  FactoryRequestId,
   MessageId,
   NodeId,
-  type OrchestrationV2AppThread,
-  type OrchestrationV2Command,
   ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   ProviderThreadId,
   RunId,
   RuntimeRequestId,
   ScheduledTaskId,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type {
+  OrchestrationV2AppThread,
+  OrchestrationV2Command,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Cause from "effect/Cause";
@@ -39,7 +40,7 @@ import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
@@ -800,7 +801,7 @@ const engineTurn = (
 /** What ThreadManagementService does with a command; `between` runs after the send gate's look. */
 const send = (
   command: Unpriced,
-  between: Effect.Effect<unknown, SqlError, SqlClient.SqlClient> = Effect.void,
+  between: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient> = Effect.void,
 ) =>
   Effect.gen(function* () {
     const gate = yield* FactoryAgentSendGate.FactoryAgentSendGate;
@@ -1258,8 +1259,8 @@ it.effect(
         readonly [
           string,
           string,
-          (chat: string) => Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
-          Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+          (chat: string) => Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
+          Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
         ]
       > = [
         ["frozen", FACTORY_FROZEN, () => setDrain("freeze"), setDrain("drain")],
@@ -1514,8 +1515,8 @@ it.effect(
       // Each answers why the message waits under it, and takes the hold away again.
       type Hold = readonly [
         reason: string | null,
-        begin: (chat: string) => Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
-        end: Effect.Effect<unknown, SqlError, SqlClient.SqlClient>,
+        begin: (chat: string) => Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
+        end: Effect.Effect<unknown, SqlError.SqlError, SqlClient.SqlClient>,
       ];
       const holds = {
         freeze: ["frozen", () => setDrain("freeze"), setDrain("open")],

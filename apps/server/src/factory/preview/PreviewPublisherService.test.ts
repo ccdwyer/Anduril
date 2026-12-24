@@ -2,12 +2,9 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, CommandId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  AuthOrchestrationOperateScope,
-  ProjectId,
-  CommandId,
-  CriterionId,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -17,11 +14,11 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  lookSentence,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type PreviewPublishInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import type { PreviewPublishInput } from "@t3tools/contracts/factoryPreview";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

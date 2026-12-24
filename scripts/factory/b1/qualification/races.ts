@@ -6,7 +6,7 @@
  */
 import type * as NodeSqlite from "node:sqlite";
 
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import {
   type ApplicationRow,

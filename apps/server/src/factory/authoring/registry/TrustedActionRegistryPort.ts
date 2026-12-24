@@ -1,9 +1,9 @@
 import type {
   FactoryAuthoringError,
-  Sha256Hex,
   TrustedActionDescriptor,
   TrustedActionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

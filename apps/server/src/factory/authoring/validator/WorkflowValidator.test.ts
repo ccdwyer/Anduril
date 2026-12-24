@@ -1,17 +1,17 @@
 import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  type ProjectAccessAction,
-  ProjectId,
-  type Sha256Hex,
-  SteeringAuthorId,
   TrustedActionId,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   type WorkflowGraphEdge,
   type WorkflowGraphNode,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 import * as Layer from "effect/Layer";

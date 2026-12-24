@@ -1,15 +1,16 @@
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryEvidencePayload,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
 import {
   DEFAULT_SNAPSHOT_BOUNDS,
   type AmbientSnapshot,
-  type FactoryEvidencePayload,
-  type FactoryRequestId,
-  type FactoryRunId,
-  type FactoryStepId,
-  type ProjectId,
   type SnapshotPauseReason,
   type SnapshotTrigger,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySnapshots";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

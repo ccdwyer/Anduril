@@ -1,13 +1,6 @@
-import {
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
-  ProjectId,
-  SlotId,
-  TrimmedNonEmptyString,
-  WorkerId,
-  type WorkerDescriptor,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import { SlotId, WorkerId, type WorkerDescriptor } from "@t3tools/contracts/factoryFleet";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

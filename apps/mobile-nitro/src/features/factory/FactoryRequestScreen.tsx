@@ -4,14 +4,11 @@ import {
   FactoryDecisionUnboundError,
   type QueuedFactoryDecision,
 } from "@t3tools/client-runtime/state/factory-decision-outbox";
-import {
-  type DecisionRecordView,
-  type EnvironmentId,
-  type FactoryUnprovenChange,
-  type SteeringDecisionAction,
-  ThreadId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { type EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { FactoryUnprovenChange } from "@t3tools/contracts/factoryIntake";
+import type { SteeringDecisionAction } from "@t3tools/contracts/factorySteering";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import {
   approvalWaitsForCheck,

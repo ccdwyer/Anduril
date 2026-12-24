@@ -1,4 +1,5 @@
-import { TrimmedNonEmptyString, WorkflowDefinitionV1, WorkflowNodeId } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefinitionV1, WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 import { loadDefinitionToCanvas, serializeCanvasToDefinition } from "./GraphSerializer";

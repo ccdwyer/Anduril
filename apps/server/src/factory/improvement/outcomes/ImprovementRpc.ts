@@ -1,15 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 fallback digest when candidateContentSha256 is omitted on startCanary.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  FactoryImprovementError,
-  ManagedPromptTemplateId,
-  type FactoryProjectRole,
-  type ProjectId,
-  type Sha256Hex,
-  SteeringAuthorId,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { FactoryImprovementError } from "@t3tools/contracts/factoryImprovement";
+import { ManagedPromptTemplateId } from "@t3tools/contracts/factoryPromptTemplates";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

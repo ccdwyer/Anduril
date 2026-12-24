@@ -3,10 +3,10 @@ import {
   FLEET_CHECK_IN_TIMEOUT_MS,
   LOCAL_COORDINATOR_WORKER_ID,
   type FactoryFleetListWorkersResult,
-  type FactoryWorkItemOperation,
   type WorkerDescriptor,
   type WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

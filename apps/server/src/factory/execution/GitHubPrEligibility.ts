@@ -1,13 +1,13 @@
 import { readProjectJudgment } from "./ProjectJudgment.ts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
 import {
   CHAT_RELEASE_STEP_ID,
   chatReleaseDecisionId,
-  type DecisionRecordView,
   decisionGateRole,
-  FactoryRequestId,
   isReleaseGateRole,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 
 import * as Effect from "effect/Effect";
 

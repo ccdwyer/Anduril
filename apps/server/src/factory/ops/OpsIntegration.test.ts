@@ -3,12 +3,15 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  ArtifactId,
-  AuthOrchestrationReadScope,
   AuthSessionId,
-  BackupId,
-  CriterionId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -18,25 +21,23 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  RunOutcomeId,
-  SteeringAuthorId,
-  SteeringEffectKey,
-  TrimmedNonEmptyString,
-  WorkerId,
+} from "@t3tools/contracts/factory";
+import {
   WorkflowDefId,
   WorkflowNodeId,
-  type AttributableRunOutcome,
   type WorkflowStepNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import { RunOutcomeId, type AttributableRunOutcome } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId, SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";

@@ -1,9 +1,9 @@
-import {
-  TrimmedNonEmptyString,
-  type WorkflowGraphNode,
-  type WorkflowNodeId,
-  type WorkflowNodeLayout,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkflowGraphNode,
+  WorkflowNodeId,
+  WorkflowNodeLayout,
+} from "@t3tools/contracts/factoryAuthoring";
 import { useGT } from "gt-react";
 import {
   FocusIcon,

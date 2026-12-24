@@ -1,19 +1,18 @@
-import {
-  type CanaryRolloutState,
-  type FactoryImprovementRecordOwnerDecisionInput,
-  type FactoryImprovementRollbackCanaryInput,
-  type FailureClusterView,
-  type ImprovementProposal,
-  type OfflineEvalInvalidReasonEntry,
-  type OfflineEvalReport,
-  type OfflineEvalVerdict,
-  type OwnerDecisionKind,
-  type OwnerDecisionRecord,
-  type ProjectId,
-  type PromotionOutcomeReport,
-  type PromotionScope,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  CanaryRolloutState,
+  FactoryImprovementRecordOwnerDecisionInput,
+  FactoryImprovementRollbackCanaryInput,
+  FailureClusterView,
+  ImprovementProposal,
+  OfflineEvalInvalidReasonEntry,
+  OfflineEvalReport,
+  OfflineEvalVerdict,
+  OwnerDecisionKind,
+  OwnerDecisionRecord,
+  PromotionOutcomeReport,
+  PromotionScope,
+} from "@t3tools/contracts/factoryImprovement";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

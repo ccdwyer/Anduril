@@ -1,10 +1,7 @@
-import {
-  type EnvironmentId,
-  type FactoryMemberCapChange,
-  ProjectId,
-  ProviderInstanceId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryMemberCapChange } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import { useEffect, useState } from "react";
 import { useEnvironmentQuery } from "../../state/query";

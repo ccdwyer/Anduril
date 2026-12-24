@@ -1,5 +1,5 @@
 import { TechnicalDetails } from "../TechnicalDetails";
-import type { VerificationArtifact } from "@t3tools/contracts";
+import type { VerificationArtifact } from "@t3tools/contracts/factoryEvidence";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";
 import { isProofImage, useScreenshotImage } from "./AnnotateScreenshotImage";

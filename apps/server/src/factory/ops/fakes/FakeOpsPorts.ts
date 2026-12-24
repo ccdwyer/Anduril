@@ -1,36 +1,37 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 for fake hash chains & fingerprints.
 import * as NodeCrypto from "node:crypto";
 
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  type ArtifactId,
-  type AttributableRunOutcome,
   AuditEventId,
   type AuditEventRecord,
-  type BudgetBreachReason,
-  type BudgetCapSpec,
-  type BudgetUsageView,
-  type CompatibilityMatrixRow,
   type CoordinatorRecoveryMode,
-  type CredentialRecordView,
-  type FactoryAgentRole,
-  type FactoryProjectRole,
-  type FactoryRequestId,
-  type HarnessCapabilityProfile,
   LegalHoldId,
   type LegalHoldRecord,
   type LegalHoldTargetKind,
+  type RetentionPolicy,
+} from "@t3tools/contracts/factoryCompliance";
+import type { ArtifactId, Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
+import {
+  type AttributableRunOutcome,
+  type BudgetBreachReason,
+  type BudgetCapSpec,
+  type BudgetUsageView,
+  type CredentialRecordView,
   OrgBudgetId,
   OrgCredentialId,
   type OrgProjectPolicyOverride,
-  type ProjectAccessAction,
-  type ProjectId,
-  type ProviderFamily,
-  type RetentionPolicy,
-  type Sha256Hex,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryOrg";
+import type {
+  CompatibilityMatrixRow,
+  FactoryAgentRole,
+  HarnessCapabilityProfile,
+  ProviderFamily,
+} from "@t3tools/contracts/factoryProviders";
+import type { FactoryProjectRole, ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,5 @@
-import { LOCAL_COORDINATOR_WORKER_ID, TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

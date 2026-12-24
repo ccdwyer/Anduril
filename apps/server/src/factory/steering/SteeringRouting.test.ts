@@ -1,8 +1,7 @@
 import { assert, it } from "@effect/vitest";
+import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   FactoryAttemptId,
-  type FactoryControlMode,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
@@ -11,10 +10,12 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryWaitId,
-  RunId,
+} from "@t3tools/contracts/factory";
+import {
+  type FactoryControlMode,
   SteeringAuthorId,
   type SteeringSend,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";

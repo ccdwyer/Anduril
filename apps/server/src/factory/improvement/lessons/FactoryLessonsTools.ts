@@ -3,17 +3,15 @@
  * withdraw one as a project owner. Only a session the CLI issued on this machine may call it, and
  * no setup grant reaches it: owner decisions about what builders are told are never delegated.
  */
-import {
-  BuilderLessonView,
-  FactoryImprovementError,
-  OrchestratorMcpFailure,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { BuilderLessonView, FactoryImprovementError } from "@t3tools/contracts/factoryImprovement";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { McpSchema, Tool, Toolkit } from "effect/ai";
+import * as McpSchema from "effect/ai/McpSchema";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../../mcp/McpInvocationContext.ts";
 import * as McpToolAccess from "../../../mcp/McpToolAccess.ts";

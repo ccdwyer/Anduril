@@ -1,11 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FactoryVerifyHeadPlatform,
   FactoryVerifyHeadRun,
-  ProjectId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryExecution";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react";
 import { ShieldCheckIcon } from "lucide-react";
 import { useContext, useId, useRef, useState } from "react";

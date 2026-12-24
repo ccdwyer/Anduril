@@ -6,15 +6,14 @@ import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Vault parent directory path handling.
 import * as NodePath from "node:path";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   type CredentialRecordView,
   type CredentialStatus,
   OrgCredentialId,
-  ProjectId,
-  type Sha256Hex,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

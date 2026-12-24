@@ -1,4 +1,4 @@
-import type { FactoryProjectRole } from "@t3tools/contracts";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";

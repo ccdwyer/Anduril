@@ -3,15 +3,14 @@
  * project, scopes, an expiry and one claiming thread. Each use is recorded before it runs, every
  * write rechecks the grant, and an action stops when the grant is revoked or expires.
  */
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   type FactorySetupAction,
   type FactorySetupGrantRequest,
   FactorySetupGrantScope,
   type FactorySetupGrantUse,
   type FactorySetupIssuedGrant,
-  type ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySetup";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -19,7 +18,7 @@ import * as Exit from "effect/Exit";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { isSetupGrantPublicKey, newSetupGrantId, verifySetupGrantUse } from "./setupGrantProof.ts";
 
@@ -347,7 +346,7 @@ const awaitEnd = Effect.fn("SetupGrants.awaitEnd")(function* (use: StartedUse) {
 /** Runs `write` only while the grant is in force, and never stops it halfway. */
 export type GuardWrite = <A, E, R>(
   write: Effect.Effect<A, E, R>,
-) => Effect.Effect<A, E | SetupGrantEnded | SqlError, R | SqlClient.SqlClient>;
+) => Effect.Effect<A, E | SetupGrantEnded | SqlError.SqlError, R | SqlClient.SqlClient>;
 
 /**
  * Runs a started use's action while its grant is in force. Every write goes through `guardWrite`,

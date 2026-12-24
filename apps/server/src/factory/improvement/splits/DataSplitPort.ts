@@ -1,12 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
 import type {
   DataSplitRole,
   FactoryImprovementError,
-  FactoryRunId,
-  ProjectId,
   SplitEntityKind,
   SplitManifestId,
   SplitManifestView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

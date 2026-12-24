@@ -1,14 +1,13 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryLeaseFence } from "@t3tools/contracts/factory";
+import { CriterionSpec, type VerdictRecord } from "@t3tools/contracts/factoryEvidence";
+import type { WorkerId } from "@t3tools/contracts/factoryFleet";
 import {
-  CriterionSpec,
-  type FactoryLeaseFence,
   PluginManifest,
-  type SteeringAuthorId,
-  type VerdictRecord,
   type VerifierRunInput,
   VerifierRunOutput,
-  type WorkerId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryWaitClass } from "@t3tools/contracts";
+import { FactoryWaitClass } from "@t3tools/contracts/factory";
 import { FACTORY_WAIT_THRESHOLDS } from "@t3tools/shared/factoryActivity";
 import * as Schema from "effect/Schema";
 

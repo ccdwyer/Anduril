@@ -1,4 +1,5 @@
-import { CommandId, FactoryAttemptId, FactoryRequestId } from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryRequestId } from "@t3tools/contracts/factory";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

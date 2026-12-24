@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type HarnessCapabilityProfile,
-  NonNegativeInt,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { HarnessCapabilityProfile } from "@t3tools/contracts/factoryProviders";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

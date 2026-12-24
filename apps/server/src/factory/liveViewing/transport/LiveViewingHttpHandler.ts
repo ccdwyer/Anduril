@@ -1,23 +1,20 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Server-side SHA-256 verification of pushed live viewing frame payloads.
 import * as NodeCrypto from "node:crypto";
 
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CaptureSourceId,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   FactoryLiveViewingError,
-  type FactoryProjectRole,
   LiveViewingFrameMeta,
   LiveViewingNetworkPath,
   LiveViewingSessionId,
   LiveViewingSessionView,
-  NonNegativeInt,
-  ProjectId,
-  FactoryRunId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { serverValue } from "../../ServerEnvironment.ts";
 import { makeSfu, sfuConfig, type SfuConfig } from "./Sfu.ts";
 import * as Clock from "effect/Clock";
@@ -28,7 +25,8 @@ import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";
 import * as SessionStore from "../../../auth/SessionStore.ts";

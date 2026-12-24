@@ -1,4 +1,7 @@
-import { LIVE_VIEWING_TRIAL_TARGET_P95_MS, LiveViewingPathMeasurement } from "@t3tools/contracts";
+import {
+  LIVE_VIEWING_TRIAL_TARGET_P95_MS,
+  LiveViewingPathMeasurement,
+} from "@t3tools/contracts/factoryLiveViewing";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";
 

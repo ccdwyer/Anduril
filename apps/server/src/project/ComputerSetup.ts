@@ -1,4 +1,6 @@
-import type { ComputerSetupResponse, Project, ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ComputerSetupResponse } from "@t3tools/contracts/computerSetup";
+import type { Project } from "@t3tools/contracts/project";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Path from "effect/Path";

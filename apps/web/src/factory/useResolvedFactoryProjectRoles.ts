@@ -1,9 +1,5 @@
-import type {
-  EnvironmentId,
-  FactoryProjectRole,
-  ProjectId,
-  ProjectPrincipal,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryProjectRole, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 
 import { useEnvironmentQuery } from "../state/query";
 import { factoryRolesEnvironment } from "./fleet/fleetRpc";

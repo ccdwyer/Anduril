@@ -1,10 +1,9 @@
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import {
-  type EnvironmentId,
   FactoryTeamCommand,
   type FactoryTeamRequest,
-  type ProjectId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryTeamRequests";
 import * as Schema from "effect/Schema";
 import {
   readLocalStorageValue,

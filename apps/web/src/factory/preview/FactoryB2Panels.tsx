@@ -6,26 +6,28 @@ import { factoryIntakeEnvironment } from "../intake/intakeRpc";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
-  chatReleaseDecisionId,
   CommandId,
-  type CriterionId,
-  type DecisionRecordView,
-  waiverCommandId,
   type EnvironmentId,
-  type FactoryRequestId,
-  FactoryRunId,
-  FactoryExecutionError,
-  FactorySnapshotError,
-  isChatReleaseDecisionId,
-  isPersonLook,
-  parsePersonLook,
-  meetsGateRole,
-  type PreviewCardId,
   type ProjectId,
   type ThreadId,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { type FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import {
+  type CriterionId,
+  waiverCommandId,
   type VerificationArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { FactoryExecutionError, isPersonLook } from "@t3tools/contracts/factoryExecution";
+import { parsePersonLook } from "@t3tools/contracts/factoryIdeation";
+import type { PreviewCardId } from "@t3tools/contracts/factoryPreview";
+import {
+  chatReleaseDecisionId,
+  isChatReleaseDecisionId,
+  meetsGateRole,
+} from "@t3tools/contracts/factoryRoles";
+import { FactorySnapshotError } from "@t3tools/contracts/factorySnapshots";
 import {
   approvalWaitsForCheck,
   remoteProofText,
@@ -41,7 +43,7 @@ import {
   unprovenChangeText,
   requestProgressText,
 } from "@t3tools/shared/factoryInbox";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { type ReactNode, useContext, useEffect, useEffectEvent, useRef, useState } from "react";

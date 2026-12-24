@@ -1,12 +1,8 @@
 import { StackActions, useNavigation } from "@react-navigation/native";
-import {
-  AuthOrchestrationOperateScope,
-  FactoryRequestId,
-  type EnvironmentId,
-  type FactoryWorkItemOperation,
-  type ProjectId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import { answerDeadlineText, answerText, questionLapsedText } from "@t3tools/shared/factoryInbox";
 import { useGT } from "gt-react-native";
 import { View } from "react-native";

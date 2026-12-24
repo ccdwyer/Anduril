@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  DEFAULT_SNAPSHOT_BOUNDS,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { DEFAULT_SNAPSHOT_BOUNDS } from "@t3tools/contracts/factorySnapshots";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

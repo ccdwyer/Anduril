@@ -1,8 +1,5 @@
-import {
-  ComputerSetupResponse,
-  type ComputerSetupCommand,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ComputerSetupResponse, type ComputerSetupCommand } from "@t3tools/contracts/computerSetup";
 import * as Schema from "effect/Schema";
 import { fetchFactoryHttp } from "../../factory/factoryHttp";
 const decode = Schema.decodeUnknownSync(ComputerSetupResponse);

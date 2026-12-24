@@ -1,22 +1,24 @@
 import {
-  DryRunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  DryRunId,
   TrustedActionId,
   WorkflowDefId,
   WorkflowDraftId,
   WorkflowNodeId,
   type DryRunReport,
-  type PromptTemplateVersionRecord,
   type TrustedActionDescriptor,
   type WorkflowDefinitionV1,
   type WorkflowDraftConflict,
   type WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { PromptTemplateVersionRecord } from "@t3tools/contracts/factoryPromptTemplates";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import "../../index.css";
 import { page, userEvent } from "vite-plus/test/browser";

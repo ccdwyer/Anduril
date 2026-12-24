@@ -4,31 +4,29 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  AuthOrchestrationReadScope,
-  AuthSessionId,
-  BackupId,
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  RunOutcomeId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
   WorkflowDefId,
   WorkflowNodeId,
-  type AttributableRunOutcome,
-  type HarnessCapabilityProfile,
   type WorkflowStepNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { RunOutcomeId, type AttributableRunOutcome } from "@t3tools/contracts/factoryOrg";
+import type { HarnessCapabilityProfile } from "@t3tools/contracts/factoryProviders";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";

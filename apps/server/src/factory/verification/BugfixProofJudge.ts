@@ -1,4 +1,4 @@
-import type { FactoryBugfixProofUnprovenReason } from "@t3tools/contracts";
+import type { FactoryBugfixProofUnprovenReason } from "@t3tools/contracts/factoryExecution";
 
 /**
  * The pure half of the bug-fix proof: which changed files to carry onto the base commit, how to

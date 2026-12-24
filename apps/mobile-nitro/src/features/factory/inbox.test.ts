@@ -2,7 +2,7 @@ import type {
   FactoryIntakeListWorkItemsResult,
   FactoryWorkItem,
   FactoryWorkItemOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import { describe, expect, it } from "vite-plus/test";
 
 import { inboxRows, requestStatus, requestWork } from "./inbox.ts";

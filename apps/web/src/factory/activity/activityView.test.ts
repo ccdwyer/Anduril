@@ -1,5 +1,5 @@
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
-import type { FactoryActivityProjection } from "@t3tools/contracts";
+import type { FactoryActivityProjection } from "@t3tools/contracts/factory";
 import { emptyFactoryActivityProjection } from "@t3tools/shared/factoryActivity";
 import { describe, expect, it } from "vite-plus/test";
 

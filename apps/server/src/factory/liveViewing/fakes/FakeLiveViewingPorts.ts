@@ -1,11 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 tokens and frame digests in in-memory fakes.
 import * as NodeCrypto from "node:crypto";
 
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   CaptureSourceId,
   FactoryLiveViewingError,
-  type FactoryProjectRole,
-  type FactoryRunId,
   LIVE_VIEWING_TRIAL_TARGET_P95_MS,
   type LiveViewingFrameMeta,
   type LiveViewingGrant,
@@ -16,11 +17,9 @@ import {
   LiveViewingSessionId,
   type LiveViewingSessionView,
   MediaGrantId,
-  type ProjectId,
-  type Sha256Hex,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

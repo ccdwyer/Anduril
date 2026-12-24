@@ -3,13 +3,10 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CriterionId,
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
@@ -17,14 +14,11 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  ProjectId,
-  SlotId,
-  SteeringAuthorId,
-  SteeringEffectKey,
-  TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { LOCAL_COORDINATOR_WORKER_ID, SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId, SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -35,7 +29,8 @@ import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ServerConfig from "../../config.ts";
 import { hasPendingMigrations, runMigrations } from "../../persistence/Migrations.ts";

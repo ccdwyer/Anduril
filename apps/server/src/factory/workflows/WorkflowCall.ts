@@ -1,18 +1,17 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 IDs for replay-stable workflow Call edges across restarts.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId, type FactoryStepId } from "@t3tools/contracts/factory";
+import type { SlotId } from "@t3tools/contracts/factoryFleet";
 import {
-  FactoryRunId,
   FactoryWorkflowCompError,
   WorkflowEdgeId,
-  type FactoryStepId,
-  type ProjectId,
   type SlotHandoffMode,
-  type SlotId,
   type WorkflowCallSpec,
   type WorkflowCompositionNodeStatus,
   type WorkflowPin,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";

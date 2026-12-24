@@ -7,11 +7,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -19,11 +18,10 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  SteeringAuthorId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -31,7 +29,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { Statement } from "effect/sql/Statement";
+import type * as Statement from "effect/sql/Statement";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerConfig from "../../config.ts";
@@ -622,7 +620,7 @@ describe("Fable Slice 2 Remediation — Milestone C1 (S2-01..S2-07, S2-16..S2-19
         });
         const racingSql = new Proxy(sql, {
           apply(target, receiver, args) {
-            const query = Reflect.apply(target, receiver, args) as Statement<unknown>;
+            const query = Reflect.apply(target, receiver, args) as Statement.Statement<unknown>;
             return Array.isArray(args[0]) && args[0].join("").includes("FROM factory_attempts")
               ? handoff.pipe(Effect.andThen(query))
               : query;

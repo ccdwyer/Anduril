@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  FactoryRequestId,
-  SteeringAuthorId,
-  ThreadId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 
 import type { ComposerThreadTarget } from "../../composerDraftStore";
 import type { FactoryComposerSnapshot } from "./factoryComposerModel";

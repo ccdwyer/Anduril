@@ -1,15 +1,11 @@
+import { CommandId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
 import {
-  CommandId,
-  FactoryAttemptId,
-  FactoryRequestId,
-  FactoryStepId,
   type SteeringAuthorId,
   SteeringScheduleRefusal,
   SteeringStop,
   type SteeringStopSettledBy,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

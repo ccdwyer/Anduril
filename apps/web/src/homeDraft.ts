@@ -7,14 +7,9 @@ import type {
   EnvironmentProject,
   EnvironmentThreadShell,
 } from "@t3tools/client-runtime/state/shell";
-import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  type EnvironmentId,
-  isListedThreadLineage,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { AnyRouter } from "@tanstack/react-router";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { hasPendingKeys } from "./components/chat/pendingKeys";
 import { sortScopedProjectsForSidebar } from "./components/Sidebar.logic";
@@ -28,6 +23,9 @@ import { readProjects, readThreadShell, readVisibleThreadShells } from "./state/
 import { readEnvironment, readPrimaryEnvironmentId } from "./state/environments";
 import { environmentSummaries } from "./state/presentation";
 import { resolveThreadRouteTarget } from "./threadRoutes";
+import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
+import { isListedThreadLineage } from "@t3tools/contracts/orchestrationV2";
+import { type ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 
 /** The project whose draft the home page opens. */
 export function pickHomeProject(input: {

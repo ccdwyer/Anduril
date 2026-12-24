@@ -1,4 +1,5 @@
-import { EnvironmentId, LiveViewingSessionId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { LiveViewingSessionId } from "@t3tools/contracts/factoryLiveViewing";
 import { expect, it, vi } from "vite-plus/test";
 import { connectVideo, gatherOffer } from "./liveViewingWebRtc";
 

@@ -1,15 +1,13 @@
 import { type SteeringOutbox, enqueueSteeringSend, parkSteeringSends } from "./steeringOutbox";
 import { loadPendingSends, syncPendingSends } from "./steeringSendStorage";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  SteeringAuthorId,
   FactoryIntentRevision,
-  EnvironmentId,
   FactoryAttemptId,
   FactoryRequestId,
   FactoryStepId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

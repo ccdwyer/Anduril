@@ -1,10 +1,7 @@
-import {
-  FactoryIntentRevision,
-  FactoryRequestId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  WebVerifierPresetConfig,
-  type FactoryCheckComparison,
-} from "@t3tools/contracts";
+import { FactoryIntentRevision, FactoryRequestId } from "@t3tools/contracts/factory";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
+import type { FactoryCheckComparison } from "@t3tools/contracts/factoryIntake";
+import { WebVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

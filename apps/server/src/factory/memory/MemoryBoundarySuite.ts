@@ -1,14 +1,13 @@
 import {
-  FactoryIntentRevision,
-  type FactoryProjectRole,
   NonNegativeInt,
   ProjectId,
-  type ScopedDecisionItem,
-  SteeringAuthorId,
-  SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

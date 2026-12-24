@@ -8,18 +8,20 @@ import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins relative paths inside the target repo and .app bundle.
 import * as NodePath from "node:path";
 
-import {
-  TrimmedNonEmptyString,
-  type ArtifactBinding,
-  type ArtifactId,
-  type BlockedCause,
-  type CriterionSpec,
-  type IosVerifierPresetConfig,
-  type PluginManifest,
-  type VerifierCriterionObservation,
-  type VerifierRunInput,
-  type VerifierRunOutput,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  ArtifactBinding,
+  ArtifactId,
+  BlockedCause,
+  CriterionSpec,
+} from "@t3tools/contracts/factoryEvidence";
+import type {
+  IosVerifierPresetConfig,
+  PluginManifest,
+  VerifierCriterionObservation,
+  VerifierRunInput,
+  VerifierRunOutput,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

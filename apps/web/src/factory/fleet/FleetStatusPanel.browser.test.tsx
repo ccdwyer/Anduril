@@ -1,6 +1,6 @@
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -8,19 +8,21 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
+  FactoryCheckpointId,
+  type CheckpointManifest,
+} from "@t3tools/contracts/factoryCheckpoints";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
   LeaseId,
-  NonNegativeInt,
-  ProjectId,
-  Sha256Hex,
   SlotId,
-  TrimmedNonEmptyString,
   WorkerId,
   LOCAL_COORDINATOR_WORKER_ID,
-  type CheckpointManifest,
   type FactoryFleetGetSchedulerStateResult,
   type LeaseRecord,
   type WorkerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";

@@ -1,6 +1,7 @@
 import { RegistryContext } from "@effect/atom-react";
-import type { EnvironmentId, FactoryVerifierHold, ProjectId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryVerifierHold } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import type * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";

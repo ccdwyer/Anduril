@@ -1,8 +1,8 @@
-import {
-  FactoryAuthoringError,
-  type FactoryCheckRerunRefusal,
-  type FactoryCheckRerunResult,
-} from "@t3tools/contracts";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
+import type {
+  FactoryCheckRerunRefusal,
+  FactoryCheckRerunResult,
+} from "@t3tools/contracts/factoryExecution";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

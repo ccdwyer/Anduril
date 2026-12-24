@@ -4,13 +4,11 @@ import {
   type DeliveryStatusEntry,
 } from "@t3tools/client-runtime/state/factory-delivery-receipt";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  parseFactoryDeliveryTrackingLink,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts/factoryMobileDelivery";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import * as Application from "expo-application";
 import * as Updates from "expo-updates";
 import { AppState, Linking, Platform } from "react-native";

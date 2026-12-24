@@ -1,15 +1,13 @@
 import {
   CommandId,
   RunId,
-  SteeringAuthorId,
   ThreadId,
-  type FactoryAttemptId,
-  type FactoryRequestId,
-  type FactoryStepId,
   type MessageId,
-  type OrchestrationV2ThreadProjection,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { OrchestrationV2ThreadProjection } from "@t3tools/contracts/orchestrationV2";
 import { buildsDecision } from "../execution/BuildsSwitch.ts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

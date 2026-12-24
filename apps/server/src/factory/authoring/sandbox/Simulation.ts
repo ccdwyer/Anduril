@@ -1,4 +1,4 @@
-import type { WorkflowGraphEdge, WorkflowNodeId } from "@t3tools/contracts";
+import type { WorkflowGraphEdge, WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
 import type * as Schema from "effect/Schema";
 import type { ExecuteDryRunInput } from "./DryRunSandboxPort.ts";
 import { resolveBranch } from "../../interpreter/BranchRouting.ts";

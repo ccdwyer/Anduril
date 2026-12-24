@@ -1,10 +1,10 @@
 import type {
-  CriterionPlatform,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type { CriterionPlatform } from "@t3tools/contracts/factoryEvidence";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import type { ArtifactStorePort } from "./artifacts/ArtifactStorePort.ts";

@@ -1,17 +1,18 @@
 import "../../index.css";
+import { CommandId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CommandId,
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
+  ArtifactId,
+  CriterionId,
   type VerificationArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

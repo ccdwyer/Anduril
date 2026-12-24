@@ -1,4 +1,6 @@
-import { PositiveInt, Sha256Hex, WorkflowNodeId } from "@t3tools/contracts";
+import { PositiveInt } from "@t3tools/contracts/baseSchemas";
+import { WorkflowNodeId } from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

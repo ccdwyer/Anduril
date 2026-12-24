@@ -1,13 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic observation ids and audit digests.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
   BuilderLessonEvidence,
   FactoryImprovementError,
-  FactoryRunId,
-  type ProjectId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import type { FactoryNeedsYou, FactorySlaState } from "@t3tools/contracts";
+import type { FactoryNeedsYou, FactorySlaState } from "@t3tools/contracts/factoryInbox";
 
 import { oldestFirst } from "./NeedsYou.ts";
 

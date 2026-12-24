@@ -5,25 +5,26 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   AuthSessionId,
   CommandId,
-  createIntakeWorkflow,
   EnvironmentId,
+  MessageId,
+  ProjectId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  RunId,
-  SteeringAuthorId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as TestClock from "effect/testing/TestClock";

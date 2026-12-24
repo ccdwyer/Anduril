@@ -2,7 +2,7 @@ import type {
   AffinityReassignmentReason,
   RequestPlacementView,
   SlotPoolKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import { T, useGT } from "gt-react";
 
 type Translate = ReturnType<typeof useGT>;

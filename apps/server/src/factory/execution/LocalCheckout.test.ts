@@ -12,7 +12,8 @@ import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { runFactoryExecutionMigrations } from "./ExecutionMigrations.ts";
 import { makeFakeReadOnlyRecoveryGuardPort } from "../ops/fakes/FakeOpsPorts.ts";
 import { resolveProjectBase } from "./WorktreeSessionCoordinator.ts";
-import { FactoryIntentRevision, SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as ExecutionLedgerStore from "./ExecutionLedgerStore.ts";
 import { undoLocal, recoverLocalDeliveries } from "./LocalDelivery.ts";
 import {

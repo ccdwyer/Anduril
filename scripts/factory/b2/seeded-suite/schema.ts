@@ -1,11 +1,6 @@
-import {
-  BlockedCause,
-  CriterionVerdict,
-  NonNegativeInt,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  VerifierPlatform,
-} from "@t3tools/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { BlockedCause, CriterionVerdict, Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { VerifierPlatform } from "@t3tools/contracts/factoryPlugins";
 import * as Schema from "effect/Schema";
 
 /**

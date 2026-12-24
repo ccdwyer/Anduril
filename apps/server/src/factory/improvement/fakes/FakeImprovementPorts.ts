@@ -1,18 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for fake manifests and sanitization checks.
 import * as NodeCrypto from "node:crypto";
 
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
+import type { ArtifactId, Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
-  type ArtifactId,
-  type AttributableRunOutcome,
   CanaryRolloutId,
   type CanaryRolloutState,
   type DataSplitRole,
-  type DecisionConflictPair,
-  type DecisionRetrievalResult,
   FactoryImprovementError,
-  FactoryMemoryError,
-  type FactoryProjectRole,
-  type FactoryRunId,
   FailureClusterId,
   type FailureClusterView,
   type ImprovementProposal,
@@ -22,20 +18,23 @@ import {
   type OfflineEvalVerdict,
   OutcomeReportId,
   type OwnerDecisionRecord,
-  type ProjectId,
   type PromotionOutcomeReport,
   ProposalId,
   type ProposalTargetKind,
-  type ScopedDecisionItem,
-  type Sha256Hex,
   type SplitEntityKind,
   SplitManifestId,
   type SplitManifestView,
   type SplitMemberEntry,
-  type SteeringAuthorId,
-  type SteeringDecisionId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import {
+  type DecisionConflictPair,
+  type DecisionRetrievalResult,
+  FactoryMemoryError,
+  type ScopedDecisionItem,
+} from "@t3tools/contracts/factoryMemory";
+import type { AttributableRunOutcome } from "@t3tools/contracts/factoryOrg";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

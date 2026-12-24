@@ -1,4 +1,4 @@
-import { FACTORY_NOTIFICATIONS_PLUGIN } from "@t3tools/contracts";
+import { FACTORY_NOTIFICATIONS_PLUGIN } from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

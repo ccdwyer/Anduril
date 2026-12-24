@@ -1,4 +1,4 @@
-import { ThreadId } from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
 import { answerDeadlineText, waitText } from "@t3tools/shared/factoryInbox";
 import { getGT } from "gt-react-native";
 import { act, useState } from "react";

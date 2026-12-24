@@ -1,9 +1,16 @@
 import "../../../index.css";
 import {
-  CaptureSourceId,
   EnvironmentId,
+  NonNegativeInt,
+  PositiveInt,
+  ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
+  CaptureSourceId,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
-  FactoryRunId,
   type LiveViewingFrameMeta,
   type LiveViewingGrant,
   type LiveViewingNetworkPath,
@@ -12,14 +19,9 @@ import {
   type LiveViewingSessionView,
   type LiveViewingStreamState,
   MediaGrantId,
-  NonNegativeInt,
-  PositiveInt,
-  ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryLiveViewing";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

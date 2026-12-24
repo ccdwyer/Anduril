@@ -1,9 +1,9 @@
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
-  FactoryRequestId,
   PreviewCard,
   PreviewCardId,
   PreviewEdgeState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPreview";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

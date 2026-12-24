@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
-import type { EnvironmentId, FactoryIntakeListWorkItemsInput } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIntakeListWorkItemsInput } from "@t3tools/contracts/factoryIntake";
 import * as Cause from "effect/Cause";
 import { buildNoticeText, settledBuildText } from "@t3tools/shared/factoryInbox";
 import { msg, t } from "gt-i18n";

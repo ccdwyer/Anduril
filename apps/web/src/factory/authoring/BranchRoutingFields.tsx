@@ -1,9 +1,9 @@
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  TrimmedNonEmptyString,
   WorkflowNodeId,
   type WorkflowBranchNode,
   type WorkflowGraphEdge,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
 import { Button } from "~/components/ui/button";
 import { Input } from "~/components/ui/input";
 import { useId, useState } from "react";

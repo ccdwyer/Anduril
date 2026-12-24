@@ -6,7 +6,10 @@ import * as NodeHttp from "node:http";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Calls optional project-supplied HTTPS fixture endpoint for iOS test accounts.
 import * as NodeHttps from "node:https";
 
-import type { VerifierAccountProviderConfig, VerifierLoginConfig } from "@t3tools/contracts";
+import type {
+  VerifierAccountProviderConfig,
+  VerifierLoginConfig,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

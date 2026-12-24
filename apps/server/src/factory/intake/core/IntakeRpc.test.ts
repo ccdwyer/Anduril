@@ -1,17 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  FactoryRequestId,
-  FactoryRunId,
-  IntakeOutboxId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-  WorkItemId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
+import { IntakeOutboxId, WorkItemId } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { defineIntakePlugin } from "@t3tools/factory-intake-sdk";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";

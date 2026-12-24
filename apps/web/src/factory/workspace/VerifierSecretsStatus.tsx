@@ -1,4 +1,7 @@
-import type { FactoryVerifierSecretStatus, VerifierPlatform } from "@t3tools/contracts";
+import type {
+  FactoryVerifierSecretStatus,
+  VerifierPlatform,
+} from "@t3tools/contracts/factoryPlugins";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { useGT } from "gt-react";
 

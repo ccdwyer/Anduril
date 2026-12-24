@@ -4,25 +4,27 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
-  CriterionId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  lookSentence,
-  ProjectId,
-  SteeringAuthorId,
-  SteeringCommandId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
+  CriterionId,
   waiverDecisionId as makeWaiverDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

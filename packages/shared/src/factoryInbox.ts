@@ -1,20 +1,21 @@
-import {
-  FactoryNeedsYou,
-  LOOK_WAITS,
-  type DecisionRecordView,
-  type FactoryEvidenceGetRunReportResult,
-  type VerdictRecord,
-  type VerificationArtifact,
-  type FactoryExecutionGetCandidateManifestResult,
-  type FactorySlaReading,
-  type FactoryCheckComparison,
-  type FactoryFeatureProgress,
-  type FactoryIntakeListWorkItemsResult,
-  type FactoryUnprovenChange,
-  type FactoryWorkItem,
-  type FactoryWorkItemOperation,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import type {
+  FactoryEvidenceGetRunReportResult,
+  VerdictRecord,
+  VerificationArtifact,
+} from "@t3tools/contracts/factoryEvidence";
+import type { FactoryExecutionGetCandidateManifestResult } from "@t3tools/contracts/factoryExecution";
+import { LOOK_WAITS } from "@t3tools/contracts/factoryIdeation";
+import { FactoryNeedsYou, type FactorySlaReading } from "@t3tools/contracts/factoryInbox";
+import type {
+  FactoryCheckComparison,
+  FactoryFeatureProgress,
+  FactoryIntakeListWorkItemsResult,
+  FactoryUnprovenChange,
+  FactoryWorkItem,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts/factoryIntake";
 import { needsUpdate, updateDetail } from "./factoryInboxCount.ts";
 import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";

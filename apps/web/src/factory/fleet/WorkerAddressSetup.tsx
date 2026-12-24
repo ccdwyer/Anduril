@@ -1,4 +1,5 @@
-import type { EnvironmentId, WorkerAddress } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkerAddress } from "@t3tools/contracts/factoryFleet";
 import { useGT } from "gt-react";
 import { useEffect, useState } from "react";
 import { computerSetup } from "../../components/onboarding/computerSetupApi";

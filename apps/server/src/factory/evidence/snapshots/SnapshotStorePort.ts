@@ -1,15 +1,14 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import type {
   AmbientSnapshot,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
   SnapshotId,
   SnapshotPauseReason,
   SnapshotProjectConfig,
   SnapshotRunStatus,
   SnapshotRunUsage,
   SnapshotTrigger,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySnapshots";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

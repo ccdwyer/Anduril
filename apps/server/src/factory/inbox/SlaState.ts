@@ -1,4 +1,4 @@
-import type { FactorySlaReading } from "@t3tools/contracts";
+import type { FactorySlaReading } from "@t3tools/contracts/factoryInbox";
 import * as Effect from "effect/Effect";
 
 import { readEscalationDeadlines } from "../steering/SteeringResolution.ts";

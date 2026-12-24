@@ -1,5 +1,6 @@
 import { FEATURE_WAIT } from "../features/FeatureAdmission.ts";
-import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { PluginManifest } from "@t3tools/contracts/factoryPlugins";
 
 import type { IntakeSdkPluginManifest } from "@t3tools/factory-intake-sdk";
 

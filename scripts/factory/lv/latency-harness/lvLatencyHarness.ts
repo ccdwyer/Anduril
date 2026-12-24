@@ -4,29 +4,27 @@ import * as NodeHttp from "node:http";
 import * as NodePerfHooks from "node:perf_hooks";
 import * as NodeURL from "node:url";
 
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CaptureSourceId,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   FactoryLiveViewingError,
-  FactoryRunId,
   LIVE_VIEWING_TRIAL_TARGET_P95_MS,
   type LiveViewingFrameMeta,
   type LiveViewingLatencySample,
   type LiveViewingNetworkPath,
   LiveViewingPathMeasurement,
   LiveViewingSessionView,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { HttpServerRequest } from "effect/http";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
 
 export const DEFAULT_LV2_INCLUDED_SAMPLES_PER_PATH = 100 as const;
 export const DEFAULT_LV2_INTENTIONAL_DISCONNECT_TRIALS_PER_PATH = 3 as const;

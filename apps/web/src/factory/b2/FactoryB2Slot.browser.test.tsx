@@ -1,17 +1,13 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  PreviewCardId,
-  SteeringAuthorId,
-  SteeringEffectKey,
-  ThreadId,
-  TrimmedNonEmptyString,
-  type PreviewCard,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { PreviewCardId, type PreviewCard } from "@t3tools/contracts/factoryPreview";
+import { SteeringAuthorId, SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

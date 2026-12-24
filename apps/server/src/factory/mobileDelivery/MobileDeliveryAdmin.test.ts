@@ -1,10 +1,7 @@
 import { assert, it } from "@effect/vitest";
-import {
-  AuthSessionId,
-  ProjectId,
-  SteeringAuthorId,
-  type FactoryProjectRole,
-} from "@t3tools/contracts";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

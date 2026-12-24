@@ -1,9 +1,6 @@
-import {
-  TrimmedNonEmptyString,
-  type EnvironmentId,
-  type ManagedPromptTemplateId,
-  type WorkflowStepNode,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowStepNode } from "@t3tools/contracts/factoryAuthoring";
+import type { ManagedPromptTemplateId } from "@t3tools/contracts/factoryPromptTemplates";
 import { useAtomValue } from "@effect/atom-react";
 import { providersIgnoringCheckedAtAtom } from "../../state/server";
 import { useGT } from "gt-react";

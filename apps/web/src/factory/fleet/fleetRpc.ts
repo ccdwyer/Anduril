@@ -3,12 +3,10 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_CHECKPOINT_WS_METHODS } from "@t3tools/contracts/factoryCheckpoints";
 import {
-  type EnvironmentId,
-  type ProjectId,
-  FACTORY_CHECKPOINT_WS_METHODS,
   FACTORY_FLEET_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
   type FactoryFleetDrainWorkerInput,
   type FactoryFleetResumeWorkerInput,
   type FactoryFleetEnrollWorkerInput,
@@ -19,10 +17,13 @@ import {
   type FactoryFleetSetBuilderInput,
   type FactoryFleetRevokeWorkerInput,
   type FactoryFleetUpdateLabelsInput,
+} from "@t3tools/contracts/factoryFleet";
+import {
+  FACTORY_ROLES_WS_METHODS,
   type FactoryRolesRevokeProjectRoleInput,
   type FactoryRolesSetProjectRoleInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryRoles";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { factoryActivityEnvironment } from "../activity/state";

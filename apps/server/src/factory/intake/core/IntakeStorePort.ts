@@ -1,15 +1,14 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import type {
   ExternalPayloadRef,
-  FactoryRequestId,
-  FactoryRunId,
   FactoryWorkItem,
   IntakeCursorState,
   IntakeOutboxId,
   IntakeSeverity,
   IntakeTriggerKind,
-  ProjectId,
   WorkItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

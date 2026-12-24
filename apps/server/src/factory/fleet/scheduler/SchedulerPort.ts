@@ -1,13 +1,9 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
 import type {
   AffinityReassignmentReason,
-  FactoryAgentRole,
   FactoryFleetGetSchedulerStateResult,
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
   PlacementHistoryEntry,
-  ProjectId,
-  ProviderFamily,
   RequestPlacementView,
   SchedulerQueueState,
   SlotId,
@@ -15,7 +11,8 @@ import type {
   WorkerCapability,
   WorkerId,
   WorkerIsolationMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import type { FactoryAgentRole, ProviderFamily } from "@t3tools/contracts/factoryProviders";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

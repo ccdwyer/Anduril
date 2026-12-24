@@ -1,14 +1,11 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest of a constant template body.
 import * as NodeCrypto from "node:crypto";
 
-import type {
-  DecisionRetrievalResult,
-  FactoryMemoryError,
-  FactoryProjectRole,
-  ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { DecisionRetrievalResult, FactoryMemoryError } from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

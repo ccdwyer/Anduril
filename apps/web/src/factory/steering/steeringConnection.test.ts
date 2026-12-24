@@ -1,24 +1,25 @@
+import { CommandId, EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
+  SteeringAuthorId,
+  type SteeringReceipt,
+  type SteeringSend,
+} from "@t3tools/contracts/factorySteering";
+import {
   FactorySteeringEscalateRefused,
   FactorySteeringResolutionRefused,
   FactorySteeringSendRefused,
   FactorySteeringStopRefused,
-  FactoryStepId,
-  MessageId,
-  SteeringAuthorId,
   type SteeringComposerState,
   type SteeringConfirmation,
-  type SteeringReceipt,
-  type SteeringSend,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {

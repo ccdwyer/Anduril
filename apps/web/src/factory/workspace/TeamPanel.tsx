@@ -1,13 +1,8 @@
-import {
-  type EnvironmentId,
-  type FactoryProjectRole,
-  FactoryRequestId,
-  ProjectId,
-  ProjectMemberEntry,
-  SteeringAuthorId,
-  TeamInboxCursor,
-  TeamInboxEscalation,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { TeamInboxCursor, TeamInboxEscalation } from "@t3tools/contracts/factoryCollaboration";
+import { type FactoryProjectRole, ProjectMemberEntry } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { useLocation } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { useEffect, useRef, useState } from "react";

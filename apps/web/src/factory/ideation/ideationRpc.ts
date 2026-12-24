@@ -3,8 +3,8 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_IDEATION_WS_METHODS,
   type FactoryIdeationAcceptVersionInput,
   type FactoryIdeationApproveDraftsInput,
@@ -14,8 +14,8 @@ import {
   type FactoryIdeationSubmitAnswersInput,
   type FactoryIdeationSubmitScreenshotAnnotationsInput,
   type FactoryIdeationToggleModeInput,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryIdeation";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 

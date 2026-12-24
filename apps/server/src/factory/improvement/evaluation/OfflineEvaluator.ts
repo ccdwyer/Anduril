@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 hashing for default matched-case evaluation and report IDs.
 import * as NodeCrypto from "node:crypto";
 
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryImprovementError,
   type ImprovementProposal,
@@ -16,8 +17,7 @@ import {
   type SplitEntityKind,
   SplitManifestId,
   type SplitManifestView,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

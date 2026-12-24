@@ -1,13 +1,13 @@
 import {
-  type FactoryExecutionGetCorrelationResult,
   type EnvironmentId,
   type ProjectId,
-  WorkItemId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type { FactoryExecutionGetCorrelationResult } from "@t3tools/contracts/factoryExecution";
+import { WorkItemId } from "@t3tools/contracts/factoryIntake";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useContext, useRef, useState, type Ref } from "react";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { factoryIntakeEnvironment, restartIntakeWorkItem } from "../intake/intakeRpc";
 import { useGT } from "gt-react";
 import { Button } from "../../components/ui/button";

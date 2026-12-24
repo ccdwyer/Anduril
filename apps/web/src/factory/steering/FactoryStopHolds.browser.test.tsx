@@ -1,16 +1,16 @@
 import "../../index.css";
+import { CommandId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-  SteeringAuthorId,
-  type SteeringFailedStopView,
-  type SteeringSend,
-  type SteeringStopHoldView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId, type SteeringSend } from "@t3tools/contracts/factorySteering";
+import type {
+  SteeringFailedStopView,
+  SteeringStopHoldView,
+} from "@t3tools/contracts/factorySteeringRpc";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

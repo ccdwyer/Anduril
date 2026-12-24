@@ -1,16 +1,19 @@
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import {
   SteeringAuthorId,
   SteeringHoldId,
-  ThreadId,
-  type SteeringConfirmation,
   type SteeringReceipt,
-  type SteeringStopHoldView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
+import type {
+  SteeringConfirmation,
+  SteeringStopHoldView,
+} from "@t3tools/contracts/factorySteeringRpc";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

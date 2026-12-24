@@ -6,7 +6,8 @@ import {
   runProgress,
   statusText,
 } from "@t3tools/shared/factoryInbox";
-import { FactoryIntakeListWorkItemsResult, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntakeListWorkItemsResult } from "@t3tools/contracts/factoryIntake";
 import { restoredBuildReason, requestProgress } from "@t3tools/shared/factoryBoardStatus";
 import * as Schema from "effect/Schema";
 import { describe, expect, it } from "vite-plus/test";

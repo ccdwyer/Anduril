@@ -1,10 +1,10 @@
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
+import type { SteeringReceipt } from "@t3tools/contracts/factorySteering";
 import type {
   SteeringComposerState,
-  SteeringReceipt,
   SteeringReleaseStopResult,
   SteeringStopResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import * as Cause from "effect/Cause";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";

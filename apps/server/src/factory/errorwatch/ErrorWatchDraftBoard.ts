@@ -1,12 +1,9 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 turns the per-link idempotency key into a stable draft id.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  type FactoryErrorWatchRevertView,
-  type ProjectId,
-  REVERT_HELD_UNOPENED,
-  REVERT_PR_NOT_CREATED,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryErrorWatchRevertView } from "@t3tools/contracts/factoryErrorWatch";
+import { REVERT_HELD_UNOPENED, REVERT_PR_NOT_CREATED } from "@t3tools/contracts/factoryExecution";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

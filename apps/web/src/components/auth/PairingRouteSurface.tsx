@@ -1,10 +1,5 @@
 import { Alert, AlertDescription } from "../ui/alert";
-import {
-  AuthAdministrativeClientScopes,
-  AuthOrchestrationOperateScope,
-  sessionGrantsScope,
-  type AuthSessionState,
-} from "@t3tools/contracts";
+import type { AuthSessionState } from "@t3tools/contracts/auth";
 import { squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, Var } from "gt-react";
@@ -29,6 +24,11 @@ import { Input } from "../ui/input";
 import { StandalonePage, StandalonePageHeader } from "../ui/standalone-page";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { MessageResolver } from "../../i18n/messages";
+import {
+  AuthAdministrativeClientScopes,
+  AuthOrchestrationOperateScope,
+  sessionGrantsScope,
+} from "@t3tools/contracts/auth";
 
 export function PairingPendingSurface() {
   const gt = useGT();

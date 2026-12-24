@@ -1,20 +1,19 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Independently verify the PKCE challenge sent to the disposable identity provider.
 import * as NodeCrypto from "node:crypto";
 import { it, assert } from "@effect/vitest";
-import {
-  AuthSessionId,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { FetchHttpClient, HttpServerRequest, HttpServerResponse, HttpRouter } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
+import * as HttpRouter from "effect/http/HttpRouter";
 import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import * as Auth from "../../auth/EnvironmentAuth.ts";
 import { layerFactoryMemberRoutes } from "../../http.ts";

@@ -14,7 +14,7 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import { VerifierRunInput, type VerifierRunOutput } from "@t3tools/contracts";
+import { VerifierRunInput, type VerifierRunOutput } from "@t3tools/contracts/factoryPlugins";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

@@ -2,24 +2,21 @@ import { FactoryCoordinator } from "../../FactoryCoordinator.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUID generation for work items, outbox rows, and webhook receipts.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
 import {
-  LOCAL_COORDINATOR_WORKER_ID,
-  FactoryRequestId,
-  FactoryVerifierHold,
-  FactoryRunId,
   IntakeOutboxId,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   WorkItemId,
   formatIntakeIdempotencyKey,
-  type FactoryControlMode,
   type FactoryWorkItem,
   type FactoryWorkItemOperation,
   type IntakeCursorState,
   type IntakeSeverity,
   type IntakeTriggerKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
+import { FactoryVerifierHold } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId, type FactoryControlMode } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import { waitingBuilders } from "../../distributed/BuilderChoice.ts";
 import * as Effect from "effect/Effect";

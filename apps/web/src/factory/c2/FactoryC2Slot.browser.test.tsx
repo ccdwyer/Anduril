@@ -2,19 +2,22 @@ import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/f
 import { emptyFactoryActivityProjection } from "@t3tools/shared/factoryActivity";
 import {
   EnvironmentId,
-  FactoryRequestId,
-  FactoryRunId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import {
   WorkItemId,
-  WorkflowEdgeId,
   type FactoryWorkItem,
   type IntakeCursorState,
+} from "@t3tools/contracts/factoryIntake";
+import {
+  WorkflowEdgeId,
   type PilotWorkflowSummary,
   type WorkflowCompositionNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";

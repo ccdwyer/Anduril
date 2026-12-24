@@ -1,10 +1,10 @@
-import {
-  FactoryIntakeError,
-  FactoryRequestId,
-  type FactoryIdeationQuestionView,
-  type FactoryIdeationSessionView,
-  ProjectId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type {
+  FactoryIdeationQuestionView,
+  FactoryIdeationSessionView,
+} from "@t3tools/contracts/factoryIdeation";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
 import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 

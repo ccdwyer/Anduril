@@ -1,4 +1,4 @@
-import type { WorkflowGraphEdge, WorkflowNodeLayout } from "@t3tools/contracts";
+import type { WorkflowGraphEdge, WorkflowNodeLayout } from "@t3tools/contracts/factoryAuthoring";
 import type { CanvasWorkflowModel } from "./GraphSerializer";
 
 export const CARD_WIDTH = 216;

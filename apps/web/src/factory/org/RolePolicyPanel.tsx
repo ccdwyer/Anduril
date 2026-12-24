@@ -1,13 +1,11 @@
 import { ManageProjectInvitations } from "./ProjectInvitations";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FactoryOrgSetProjectPolicyInput,
-  FactoryProjectRole,
   OrgProjectPolicyOverride,
   OrgRolePolicyRule,
-  ProjectAccessAction,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryOrg";
+import type { FactoryProjectRole, ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
 import { useGT } from "gt-react";
 import { UsersIcon } from "lucide-react";
 import { Activity, useEffect, useRef, useState } from "react";

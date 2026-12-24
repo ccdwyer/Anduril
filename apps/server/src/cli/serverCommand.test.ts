@@ -2,7 +2,7 @@ import { expect, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
-import { TestClock } from "effect/testing";
+import * as TestClock from "effect/testing/TestClock";
 import { restartsItself, runUntilAsked } from "./serverCommand.ts";
 import { canReplaceProcess } from "./serverRestart.ts";
 

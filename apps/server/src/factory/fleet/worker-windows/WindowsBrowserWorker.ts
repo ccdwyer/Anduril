@@ -1,14 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Runs optional Windows session/Chromium diagnostics via PowerShell/process queries on win32 hosts.
 import * as NodeChildProcess from "node:child_process";
 
-import {
-  type ProjectId,
-  type VerifierRunOutput,
-  type WorkerCapability,
-  type WorkerDescriptor,
-  type WorkerId,
-  type WorkerIsolationMode,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  WorkerCapability,
+  WorkerDescriptor,
+  WorkerId,
+  WorkerIsolationMode,
+} from "@t3tools/contracts/factoryFleet";
+import type { VerifierRunOutput } from "@t3tools/contracts/factoryPlugins";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -6,17 +6,17 @@ import {
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
   AuthTerminalOperateScope,
-  ComputerSetupCommand,
-  type ComputerSetupResponse,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ComputerSetupCommand, type ComputerSetupResponse } from "@t3tools/contracts/computerSetup";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { ServerConfig } from "../config.ts";
 import { workerServe } from "../factory/distributed/WorkerServe.ts";
 import { readOwnerTable } from "../factory/roles/FirstOwner.ts";

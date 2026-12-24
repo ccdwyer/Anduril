@@ -1,24 +1,24 @@
 import "../../index.css";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CriterionId,
-  ExceptionWaiverId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  LOOK_WAITS,
-  lookSentence,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
+  ArtifactId,
+  CriterionId,
+  ExceptionWaiverId,
   VerdictId,
   type CriterionSpec,
   type RunAcceptance,
   type SuiteAccounting,
   type VerdictRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { LOOK_WAITS, lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -1,15 +1,14 @@
 import { featureGuidance, ticketStatus, skippedTicketReview } from "@t3tools/shared/factoryInbox";
 import { ComparisonNote } from "../evidence/ComparisonNote";
 import { RegistryContext } from "@effect/atom-react";
-import {
-  type EnvironmentId,
-  type FactoryFeatureProgress,
-  FactoryRequestId,
-  type FactoryWorkItemOperation,
-  parseWebExpectation,
-  webStepSentence,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { parseWebExpectation, webStepSentence } from "@t3tools/contracts/factoryIdeation";
+import type {
+  FactoryFeatureProgress,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts/factoryIntake";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";

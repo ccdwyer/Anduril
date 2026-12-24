@@ -1,7 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId, FactoryRequestId, SteeringComposerState } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { SteeringComposerState } from "@t3tools/contracts/factorySteeringRpc";
 import { useContext, useEffect, useState } from "react";
 
 import { useClientSettings } from "../../hooks/useSettings";

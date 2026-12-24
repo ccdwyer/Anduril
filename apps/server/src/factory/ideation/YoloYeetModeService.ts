@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic intent-revision advancement command IDs.
 import * as NodeCrypto from "node:crypto";
 
-import { CommandId, FactoryRequestId, SteeringAuthorId, ProjectId } from "@t3tools/contracts";
+import { CommandId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

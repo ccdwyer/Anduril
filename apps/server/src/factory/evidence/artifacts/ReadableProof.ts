@@ -1,5 +1,5 @@
 import * as NodeZlib from "node:zlib";
-import type { VerificationArtifact } from "@t3tools/contracts";
+import type { VerificationArtifact } from "@t3tools/contracts/factoryEvidence";
 import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { readImageDimensions } from "@t3tools/shared/imageDimensions";
 import { extractPng } from "@t3tools/shared/png";

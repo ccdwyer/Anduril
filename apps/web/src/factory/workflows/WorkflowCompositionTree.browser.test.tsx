@@ -1,13 +1,11 @@
 import "../../index.css";
+import { NonNegativeInt, PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  FactoryRunId,
-  NonNegativeInt,
-  PositiveInt,
-  TrimmedNonEmptyString,
   WorkflowEdgeId,
   type PilotWorkflowSummary,
   type WorkflowCompositionNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

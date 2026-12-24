@@ -2,13 +2,15 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
   TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
   WorkItemId,
-  WorkflowDefId,
   FactoryIntakeError,
   type FactoryIntakeSubmitManualPushResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import { approvedSubmitInput } from "@t3tools/shared/factoryApprovedSubmission";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

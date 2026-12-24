@@ -1,4 +1,4 @@
-import type { FactoryQueueProblem } from "@t3tools/contracts";
+import type { FactoryQueueProblem } from "@t3tools/contracts/factory";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Metric from "effect/Metric";

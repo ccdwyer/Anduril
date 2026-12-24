@@ -1,7 +1,4 @@
-import "../../index.css";
-import { page } from "vite-plus/test/browser";
-import { OwnerRecoverySurface } from "./OwnerRecoverySurface";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -36,6 +33,8 @@ import {
   PairingRouteSurface,
   TeamPairingSurface,
 } from "./PairingRouteSurface";
+import { page } from "vite-plus/test/browser";
+import { OwnerRecoverySurface } from "./OwnerRecoverySurface";
 
 it.each(["continue", "replace", "unavailable"] as const)(
   "asks before replacing a session on startup (%s)",

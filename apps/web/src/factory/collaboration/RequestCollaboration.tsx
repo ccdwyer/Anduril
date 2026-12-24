@@ -1,4 +1,4 @@
-import type { CollaborationSnapshot } from "@t3tools/contracts";
+import type { CollaborationSnapshot } from "@t3tools/contracts/factoryCollaboration";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

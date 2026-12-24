@@ -3,13 +3,14 @@ import {
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+} from "@t3tools/contracts/auth";
+import { type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import {
   type FactoryTeamCatalog,
   FactoryTeamCommand,
   type FactoryTeamRequest,
   type FactoryTeamResponse,
-  type ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryTeamRequests";
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
@@ -22,7 +23,8 @@ import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import {
   type AuthenticatedSession,
   EnvironmentAuth,
@@ -193,7 +195,8 @@ export const makeTeamRequests = Effect.fn("TeamRequests.make")(function* ({
             const { ending, detail, reply } = result.success;
             yield* store.finish({
               ...key,
-              status: ending,
+              // A failed turn whose error could not be read is still a failed task.
+              status: ending === "unreadable" ? "failed" : ending,
               result: (reply || detail).slice(0, 4000) || null,
             });
             return;

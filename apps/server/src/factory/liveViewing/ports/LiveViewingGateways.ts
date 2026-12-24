@@ -18,12 +18,13 @@ import {
   type FactoryLiveViewingSetProjectEnabledResult,
   type FactoryLiveViewingStartSessionInput,
   type FactoryLiveViewingStartSessionResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Option from "effect/Option";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import type { AuthenticatedSession } from "../../../auth/EnvironmentAuth.ts";
 

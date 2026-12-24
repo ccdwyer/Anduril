@@ -1,12 +1,11 @@
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FACTORY_BUILDER_MODEL_PLUGIN,
   PluginManifest,
   IntegrationContentCheck,
   type PluginKind,
   type PluginProjectBinding,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

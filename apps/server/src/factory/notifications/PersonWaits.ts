@@ -1,4 +1,5 @@
-import { type ProjectId, QUESTION_REMINDER_MIN_LEFT_MS } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { QUESTION_REMINDER_MIN_LEFT_MS } from "@t3tools/contracts/factoryIntake";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

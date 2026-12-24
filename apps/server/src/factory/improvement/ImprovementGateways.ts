@@ -23,6 +23,8 @@ import {
   type FactoryImprovementStartCanaryInput,
   type FactoryImprovementStartCanaryResult,
   type FactoryImprovementWithdrawLessonInput,
+} from "@t3tools/contracts/factoryImprovement";
+import {
   type FactoryMemoryDeleteDecisionInput,
   type FactoryMemoryDeleteDecisionResult,
   FactoryMemoryError,
@@ -32,7 +34,7 @@ import {
   type FactoryMemorySetDecisionProtectionResult,
   type FactoryMemorySetProjectRetrievalEnabledInput,
   type FactoryMemorySetProjectRetrievalEnabledResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryMemory";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 

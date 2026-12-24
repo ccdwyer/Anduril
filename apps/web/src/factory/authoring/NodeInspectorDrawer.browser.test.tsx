@@ -1,12 +1,11 @@
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
-  ProjectId,
   TrustedActionId,
-  Sha256Hex,
-  SteeringAuthorId,
   WorkflowNodeId,
   type WorkflowGraphNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { useState } from "react";
 import { describe, it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

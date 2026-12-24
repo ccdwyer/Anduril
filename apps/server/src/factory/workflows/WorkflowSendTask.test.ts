@@ -1,19 +1,19 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  createIntakeWorkflow,
-  FactoryAuthoringError,
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
-  WorkerId,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import {
+  createIntakeWorkflow,
+  FactoryAuthoringError,
   WorkflowDefId,
-  formatIntakeIdempotencyKey,
-  type WorkflowSendTaskSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import { formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
+import type { WorkflowSendTaskSpec } from "@t3tools/contracts/factoryWorkflows";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";

@@ -26,7 +26,7 @@ https://your-server.example/new?pr=owner/name/123&prompt=Fix%20the%20failing%20c
 
 ## How links open
 
-Without a hosted web address, Anduril copies app links. For browser links, ask your administrator for your team’s own [hosted web address](../self-hosting.md). On that page, if links always open the app, clear **Remember my choice** to be asked again.
+Without a hosted web address, Anduril copies app links. For browser links, ask your administrator for your team’s own [hosted web address](../self-hosting.md). On that page, if links always open the app, clear **Remember my choice** to be asked again. Reloading the page or going back to it doesn't open the app a second time; use the button on the page.
 
 - **No `repo`**: Opens a no-project draft on your last-used machine.
 - **`repo`**: Opens in your most recent project for that repo (or offers **Clone** / **Use without project**).

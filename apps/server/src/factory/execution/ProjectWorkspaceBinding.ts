@@ -1,8 +1,8 @@
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   FACTORY_REPOSITORY_PLUGIN,
   FactoryRepositoryConfig,
-  FactoryRequestId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

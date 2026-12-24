@@ -1,20 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 digests for R22 qualification evidence.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  type CompatibilityMatrixRow,
-  type FactoryAgentRole,
-  type HarnessCapabilityProfile,
-  type InterruptionCapability,
-  type NativeSteeringCapability,
-  NonNegativeInt,
-  type ProviderFamily,
-  type QualificationTrack,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  type WorkerCapability,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { WorkerCapability, WorkerOs } from "@t3tools/contracts/factoryFleet";
+import type {
+  CompatibilityMatrixRow,
+  FactoryAgentRole,
+  HarnessCapabilityProfile,
+  InterruptionCapability,
+  NativeSteeringCapability,
+  ProviderFamily,
+  QualificationTrack,
+} from "@t3tools/contracts/factoryProviders";
 import * as Schema from "effect/Schema";
 
 /**

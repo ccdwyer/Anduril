@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  FactoryIntentRevision,
-  MessageId,
-  type SteeringDetectionGap,
-  ThreadId,
-} from "@t3tools/contracts";
+import { EnvironmentId, MessageId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { SteeringDetectionGap } from "@t3tools/contracts/factorySteeringRpc";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";

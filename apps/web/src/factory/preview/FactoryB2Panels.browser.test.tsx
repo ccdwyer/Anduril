@@ -1,19 +1,10 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  CommandId,
-  CriterionId,
-  DEFAULT_SNAPSHOT_BOUNDS,
-  EnvironmentId,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  ThreadId,
-  VerdictId,
-  waiverDecisionId,
-  FactorySnapshotError,
-} from "@t3tools/contracts";
+import { CommandId, EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { CriterionId, VerdictId, waiverDecisionId } from "@t3tools/contracts/factoryEvidence";
+import { DEFAULT_SNAPSHOT_BOUNDS, FactorySnapshotError } from "@t3tools/contracts/factorySnapshots";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";

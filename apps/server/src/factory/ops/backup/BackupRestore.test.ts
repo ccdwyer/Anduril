@@ -20,12 +20,10 @@ import {
   savePrivate,
   startStage,
 } from "./BackupStorage.ts";
-import {
-  AuthAdministrativeClientScopes,
-  BackupId,
-  FactoryRequestId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { AuthAdministrativeClientScopes } from "@t3tools/contracts/auth";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it, vi } from "@effect/vitest";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

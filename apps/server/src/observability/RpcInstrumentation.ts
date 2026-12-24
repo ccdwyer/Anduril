@@ -1,33 +1,5 @@
-import {
-  FACTORY_AUTHORING_WS_METHODS,
-  FACTORY_CHECKPOINT_WS_METHODS,
-  FACTORY_COMPLIANCE_WS_METHODS,
-  FACTORY_DECISION_WS_METHODS,
-  FACTORY_EVIDENCE_WS_METHODS,
-  FACTORY_ERROR_WATCH_WS_METHODS,
-  FACTORY_EXECUTION_WS_METHODS,
-  FACTORY_FLEET_WS_METHODS,
-  FACTORY_IDEATION_WS_METHODS,
-  FACTORY_IMPROVEMENT_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_LIVE_VIEWING_WS_METHODS,
-  FACTORY_MEMORY_WS_METHODS,
-  FACTORY_MOBILE_DELIVERY_WS_METHODS,
-  FACTORY_ORG_WS_METHODS,
-  FACTORY_PLUGIN_WS_METHODS,
-  FACTORY_PREVIEW_WS_METHODS,
-  FACTORY_PROVIDERS_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
-  FACTORY_SNAPSHOT_WS_METHODS,
-  FACTORY_STEERING_WS_METHODS,
-  FACTORY_TEMPLATE_WS_METHODS,
-  FACTORY_WORKFLOW_COMP_WS_METHODS,
-  FACTORY_WS_METHODS,
-  FACTORY_INBOX_WS_METHODS,
-  ORCHESTRATION_V2_WS_METHODS,
-  WS_METHODS,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+import { ORCHESTRATION_V2_WS_METHODS } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS, WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -37,6 +9,31 @@ import * as RpcMiddleware from "effect/rpc/RpcMiddleware";
 import * as RpcSchema from "effect/rpc/RpcSchema";
 
 import { rpcRequestDuration, rpcRequestsTotal, withMetrics } from "./Metrics.ts";
+import { FACTORY_AUTHORING_WS_METHODS } from "@t3tools/contracts/factoryAuthoring";
+import { FACTORY_CHECKPOINT_WS_METHODS } from "@t3tools/contracts/factoryCheckpoints";
+import { FACTORY_COMPLIANCE_WS_METHODS } from "@t3tools/contracts/factoryCompliance";
+import { FACTORY_DECISION_WS_METHODS } from "@t3tools/contracts/factoryDecisionsRpc";
+import { FACTORY_EVIDENCE_WS_METHODS } from "@t3tools/contracts/factoryEvidence";
+import { FACTORY_ERROR_WATCH_WS_METHODS } from "@t3tools/contracts/factoryErrorWatch";
+import { FACTORY_EXECUTION_WS_METHODS } from "@t3tools/contracts/factoryExecution";
+import { FACTORY_FLEET_WS_METHODS } from "@t3tools/contracts/factoryFleet";
+import { FACTORY_IDEATION_WS_METHODS } from "@t3tools/contracts/factoryIdeation";
+import { FACTORY_IMPROVEMENT_WS_METHODS } from "@t3tools/contracts/factoryImprovement";
+import { FACTORY_INTAKE_WS_METHODS } from "@t3tools/contracts/factoryIntake";
+import { FACTORY_LIVE_VIEWING_WS_METHODS } from "@t3tools/contracts/factoryLiveViewing";
+import { FACTORY_MEMORY_WS_METHODS } from "@t3tools/contracts/factoryMemory";
+import { FACTORY_MOBILE_DELIVERY_WS_METHODS } from "@t3tools/contracts/factoryMobileDelivery";
+import { FACTORY_ORG_WS_METHODS } from "@t3tools/contracts/factoryOrg";
+import { FACTORY_PLUGIN_WS_METHODS } from "@t3tools/contracts/factoryPlugins";
+import { FACTORY_PREVIEW_WS_METHODS } from "@t3tools/contracts/factoryPreview";
+import { FACTORY_PROVIDERS_WS_METHODS } from "@t3tools/contracts/factoryProviders";
+import { FACTORY_ROLES_WS_METHODS } from "@t3tools/contracts/factoryRoles";
+import { FACTORY_SNAPSHOT_WS_METHODS } from "@t3tools/contracts/factorySnapshots";
+import { FACTORY_STEERING_WS_METHODS } from "@t3tools/contracts/factorySteeringRpc";
+import { FACTORY_TEMPLATE_WS_METHODS } from "@t3tools/contracts/factoryPromptTemplates";
+import { FACTORY_WORKFLOW_COMP_WS_METHODS } from "@t3tools/contracts/factoryWorkflows";
+import { FACTORY_WS_METHODS } from "@t3tools/contracts/factory";
+import { FACTORY_INBOX_WS_METHODS } from "@t3tools/contracts/factoryInbox";
 
 type WsRpcMethod = RpcGroup.Rpcs<typeof WsRpcGroup>["_tag"];
 

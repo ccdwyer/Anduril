@@ -1,10 +1,7 @@
 import { Link } from "@tanstack/react-router";
-import {
-  SteeringAuthorId,
-  type FactoryIntakeError,
-  type EnvironmentId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { useGT } from "gt-react";
 import { Button } from "../../components/ui/button";
 import { useEnvironmentQuery } from "../../state/query";

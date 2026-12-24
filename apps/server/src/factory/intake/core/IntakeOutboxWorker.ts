@@ -1,10 +1,6 @@
-import {
-  FactoryRequestId,
-  type FactoryRunId,
-  type IntakeOutboxId,
-  type ProjectId,
-  type WorkItemId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, type FactoryRunId } from "@t3tools/contracts/factory";
+import type { IntakeOutboxId, WorkItemId } from "@t3tools/contracts/factoryIntake";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

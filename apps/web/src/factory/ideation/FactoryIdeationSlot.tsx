@@ -1,26 +1,23 @@
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
   decodeVisibleAnswer,
   FactoryIdeationStoppedChat,
-  SteeringAuthorId,
   visibleCriterion,
   projectCriterionQuestion,
   projectCriterion,
-} from "@t3tools/contracts";
-import type {
-  EnvironmentId,
-  FactoryIntakeError,
-  FactoryIdeationSessionView,
-  FactoryProjectRole,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryIdeationSessionView } from "@t3tools/contracts/factoryIdeation";
+import type { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { Activity, useContext, useEffect, useEffectEvent, useId, useState } from "react";

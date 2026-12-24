@@ -1,5 +1,6 @@
 import "../../index.css";
-import { type BuilderLessonView, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { BuilderLessonView } from "@t3tools/contracts/factoryImprovement";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

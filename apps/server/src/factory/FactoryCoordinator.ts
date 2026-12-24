@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 payload digests for optional E-11 audit events.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryActivityProjection,
   type FactoryActivityStreamItem,
@@ -11,13 +12,12 @@ import {
   type FactoryEventInput,
   type FactoryIntentRevision,
   type FactoryLeaseFence,
-  type ProjectId,
   type FactoryRequestId,
   type FactoryRunId,
   type FactoryStepId,
   type FactoryTurnEpoch,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import {
   applyFactoryEvent,
   emptyFactoryActivityProjection,

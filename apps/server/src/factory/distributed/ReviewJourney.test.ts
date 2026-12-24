@@ -7,9 +7,13 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
 import { afterEach, expect, it, vi, beforeEach } from "@effect/vitest";
-import { FactoryRequestId, ProjectId, WorkerId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
@@ -18,7 +22,6 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as ConfigProvider from "effect/ConfigProvider";
-import { HttpRouter, HttpServer } from "effect/http";
 
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
 import { WorkerRegistryPort } from "../fleet/registry/WorkerRegistryPort.ts";

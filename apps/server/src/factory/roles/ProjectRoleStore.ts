@@ -1,18 +1,16 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Invitation recipients are SHA-256 digests shared with ProjectInvitations.
 import * as NodeCrypto from "node:crypto";
-import {
-  AuthOrchestrationOperateScope,
-  AuthSessionId,
-  FactoryRequestId,
-  ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type FactoryProjectRole,
-  type ProjectAccessAction,
-  type ProjectMemberEntry,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type {
+  FactoryProjectRole,
+  ProjectAccessAction,
+  ProjectMemberEntry,
+  ProjectPrincipal,
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

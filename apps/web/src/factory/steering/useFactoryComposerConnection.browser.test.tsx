@@ -1,4 +1,5 @@
-import { EnvironmentId, FactoryIntentRevision, FactoryRequestId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId } from "@t3tools/contracts/factory";
 import { expect, it, vi } from "vite-plus/test";
 
 import { act, fakeTimers, render } from "../../../test/render";

@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -6,13 +7,14 @@ import type {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type {
   LeaseId,
   LeaseRecord,
-  ProjectId,
   SlotId,
   SlotPoolKind,
   WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

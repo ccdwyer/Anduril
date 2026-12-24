@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import type { FactoryNeedsYou, FactorySlaState } from "@t3tools/contracts";
+import type { FactoryNeedsYou, FactorySlaState } from "@t3tools/contracts/factoryInbox";
 
 import { alertDigest } from "./Digest.ts";
 

@@ -1,15 +1,12 @@
 import { createWaitingChats } from "@t3tools/client-runtime/state/factory-work";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
 import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
-import {
-  FACTORY_ROLES_WS_METHODS,
-  PositiveInt,
-  type EnvironmentId,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { PositiveInt, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_ROLES_WS_METHODS, type ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentSummaries } from "../../state/presentation";

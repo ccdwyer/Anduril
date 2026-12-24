@@ -2,7 +2,7 @@ import type {
   FactoryCheckComparison,
   FactoryUnprovenChange,
   FactoryWorkItemOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

@@ -1,18 +1,18 @@
 import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type DryRunId,
   FactoryAuthoringError,
   type FactoryAuthoringPublishDraftInput,
   type FactoryAuthoringRollbackVersionInput,
   type FactoryAuthoringSaveDraftInput,
-  type ProjectAccessAction,
-  type ProjectId,
   type PublishedWorkflowRecord,
-  type SteeringAuthorId,
   type WorkflowDefId,
   type WorkflowDefinitionV1,
   type WorkflowDraftRecord,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

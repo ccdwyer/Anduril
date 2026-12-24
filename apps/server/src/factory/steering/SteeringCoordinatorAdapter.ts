@@ -7,11 +7,13 @@ import {
   type FactoryEventKind,
   FactoryRequestId,
   FactorySteeringPayload,
+} from "@t3tools/contracts/factory";
+import {
   SteeringAuthorId,
   type SteeringBlindSource,
   SteeringEventPayload,
   type SteeringNotAppliedCause,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

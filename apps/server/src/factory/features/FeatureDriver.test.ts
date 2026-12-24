@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryRequestId } from "@t3tools/contracts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";

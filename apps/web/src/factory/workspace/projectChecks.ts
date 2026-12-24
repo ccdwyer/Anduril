@@ -1,4 +1,4 @@
-import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
 import type { useGT } from "gt-react";
 
 export function projectChecks(roster: FactoryRolesListProjectMembersResult) {

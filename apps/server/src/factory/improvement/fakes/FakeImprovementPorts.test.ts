@@ -1,20 +1,12 @@
 import * as NodeOS from "node:os";
 
-import {
-  ArtifactId,
-  type AttributableRunOutcome,
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  RunOutcomeId,
-  type ScopedDecisionItem,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import type { ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { type AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

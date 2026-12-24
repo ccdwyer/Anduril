@@ -1,11 +1,8 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  type FactoryBoardReason,
-  FactoryRequestId,
-  FactoryRunId,
-  type FactoryWorkItemOperation,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import type { FactoryBoardReason } from "@t3tools/contracts/factoryInbox";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import { boardAttention, classifyOperation } from "@t3tools/shared/factoryBoardStatus";
 
 import { needsYouRow, oldestFirst } from "./NeedsYou.ts";
