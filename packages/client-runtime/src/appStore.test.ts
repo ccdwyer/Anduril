@@ -1,9 +1,30 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
-import { appStoreUpdate, createReviewPrompt, type ReviewPromptHistory } from "./appStore.ts";
+import {
+  appStoreUpdate,
+  createReviewPrompt,
+  type ReviewPromptHistory,
+  storePageUrl,
+  storeReviewUrl,
+} from "./appStore.ts";
 
 const DAY = 24 * 60 * 60 * 1000;
 const NOW = Date.parse("2026-12-20T00:00:00Z");
+
+describe("store links", () => {
+  it("links only to the listing this build names", () => {
+    const pages = {
+      ios: "https://apps.apple.com/app/id1",
+      android: "https://play.google.com/store/apps/details?id=example.app",
+    };
+    expect(storeReviewUrl("ios", pages)).toBe("https://apps.apple.com/app/id1?action=write-review");
+    expect(storeReviewUrl("android", pages)).toBe(
+      "https://play.google.com/store/apps/details?id=example.app&showAllReviews=true",
+    );
+    const none = { ios: undefined, android: " " };
+    expect([storePageUrl("ios", none), storeReviewUrl("android", none)]).toEqual([null, null]);
+  });
+});
 
 describe("appStoreUpdate", () => {
   const lookup = {

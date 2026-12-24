@@ -6,16 +6,25 @@ import * as Schema from "effect/Schema";
 
 export type StorePlatform = "ios" | "android";
 
-const APP_STORE_PAGE = "https://apps.apple.com/app/id6787819824";
-const PLAY_STORE_PAGE = "https://play.google.com/store/apps/details?id=com.t3tools.t3code";
+/** The build's own store listings. A platform without one offers no store link or update. */
+export interface StorePages {
+  readonly ios: string | undefined;
+  readonly android: string | undefined;
+}
 
-export const storePageUrl = (platform: StorePlatform): string =>
-  platform === "ios" ? APP_STORE_PAGE : PLAY_STORE_PAGE;
+export const storePageUrl = (platform: StorePlatform, pages: StorePages): string | null => {
+  const page = pages[platform]?.trim();
+  return page && URL.canParse(page) ? page : null;
+};
 
-export const storeReviewUrl = (platform: StorePlatform): string =>
-  platform === "ios"
-    ? `${APP_STORE_PAGE}?action=write-review`
-    : `${PLAY_STORE_PAGE}&showAllReviews=true`;
+export const storeReviewUrl = (platform: StorePlatform, pages: StorePages): string | null => {
+  const page = storePageUrl(platform, pages);
+  if (page === null) return null;
+  const url = new URL(page);
+  if (platform === "ios") url.searchParams.set("action", "write-review");
+  else url.searchParams.set("showAllReviews", "true");
+  return url.toString();
+};
 
 const HOUR_MS = 60 * 60 * 1000;
 const DAY_MS = 24 * HOUR_MS;

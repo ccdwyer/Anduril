@@ -1,5 +1,4 @@
 import { useAtomValue } from "@effect/atom-react";
-import { storeReviewUrl } from "@t3tools/client-runtime/app-store";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -14,7 +13,7 @@ import { AppText as Text } from "../../components/ui/AppText";
 import { SymbolView } from "../../components/ui/AppSymbol";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useDeadlinePassed } from "../../lib/clock";
-import { openStorePage, storePlatform, storeUpdateAtom } from "../app-store/storeUpdate";
+import { openStorePage, storeReviewPage, storeUpdateAtom } from "../app-store/storeUpdate";
 import {
   type AppUpdateCheckState,
   isAppUpdateCheckAvailable,
@@ -25,6 +24,8 @@ import { SettingsRow } from "./components/SettingsRow";
 import { SettingsSection } from "./components/SettingsSection";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { LEGAL_URL } from "./lib/legal-document-url";
+
+const reviewPage = storeReviewPage;
 
 export function SettingsAboutRouteScreen() {
   const gt = useGT();
@@ -142,11 +143,13 @@ function AppSettingsSection() {
           onPress={openStorePage}
         />
       )}
-      <SettingsRow
-        icon="star"
-        label={gt`Rate Anduril`}
-        onPress={() => void tryOpenExternalUrl(storeReviewUrl(storePlatform))}
-      />
+      {reviewPage === null ? null : (
+        <SettingsRow
+          icon="star"
+          label={gt`Rate Anduril`}
+          onPress={() => void tryOpenExternalUrl(reviewPage)}
+        />
+      )}
       <SettingsRow icon="internaldrive" label={gt`Client Storage`} target="SettingsClientStorage" />
       <SettingsRow icon="stethoscope" label={gt`Diagnostics`} target="SettingsDiagnostics" />
       <SettingsRow

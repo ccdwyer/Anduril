@@ -2,6 +2,7 @@ import {
   createHourlyCheck,
   fetchAppStoreUpdate,
   storePageUrl,
+  storeReviewUrl,
 } from "@t3tools/client-runtime/app-store";
 import * as Atom from "effect/reactivity/Atom";
 import { requireNativeModule } from "expo";
@@ -13,7 +14,14 @@ import { whenLaunchSettled } from "../../lib/launchSettled";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { appAtomRegistry } from "../../state/atom-registry";
 
-export const storePlatform = Platform.OS === "ios" ? "ios" : "android";
+const storePlatform = Platform.OS === "ios" ? "ios" : "android";
+const storePages = {
+  ios: process.env.EXPO_PUBLIC_APP_STORE_URL,
+  android: process.env.EXPO_PUBLIC_GOOGLE_PLAY_URL,
+};
+const storePage = storePageUrl(storePlatform, storePages);
+/** Null when this build names no store listing for the platform. */
+export const storeReviewPage = storeReviewUrl(storePlatform, storePages);
 
 /** The newer store release this device can install, or null. */
 export const storeUpdateAtom = Atom.make<string | null>(null).pipe(
@@ -40,6 +48,8 @@ async function readStoreUpdate(): Promise<string | null> {
 }
 
 export function installStoreUpdateChecks(): () => void {
+  // Without a listing there is no page to offer an update on.
+  if (storePage === null) return () => {};
   const check = createHourlyCheck(async () => {
     appAtomRegistry.set(storeUpdateAtom, await readStoreUpdate());
   });
@@ -48,5 +58,5 @@ export function installStoreUpdateChecks(): () => void {
 }
 
 export function openStorePage(): void {
-  void tryOpenExternalUrl(storePageUrl(storePlatform));
+  if (storePage !== null) void tryOpenExternalUrl(storePage);
 }
