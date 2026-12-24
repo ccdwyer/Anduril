@@ -1,15 +1,17 @@
 import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type DecisionRecordView,
-  EnvironmentId,
   FactoryDecisionError,
   type FactoryDecisionsDecideInput,
   type FactoryDecisionsDecideResult,
-  SteeringCommandId,
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import {
   SteeringDecisionAction,
   SteeringDecisionBinding,
   SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -1,9 +1,9 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   PluginKind,
   PluginManifest,
   PluginProjectBinding,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

@@ -1,12 +1,10 @@
 import "../../index.css";
-import {
-  EnvironmentId,
-  ProjectId,
-  ThreadId,
-  type FactoryAuthoringSaveDraftInput,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryAuthoringSaveDraftInput } from "@t3tools/contracts/factoryAuthoring";
 import { RegistryContext } from "@effect/atom-react";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { it, vi, expect, onTestFinished } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { act, render } from "../../../test/render";

@@ -4,9 +4,9 @@ import {
   type FactoryIdeationDeps,
 } from "@t3tools/client-runtime/state/factory-ideation";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import type { AsyncResult } from "effect/reactivity";
+import type * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";
 import { appAtomRegistry } from "./registry.ts";

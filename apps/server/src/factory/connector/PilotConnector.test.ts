@@ -1,18 +1,18 @@
 import { assert, it } from "@effect/vitest";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  NonNegativeInt,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type PilotConnectorConfig,
-  type PilotConnectorRunRequest,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type {
+  PilotConnectorConfig,
+  PilotConnectorRunRequest,
+} from "@t3tools/contracts/factoryConnector";
+import { CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";

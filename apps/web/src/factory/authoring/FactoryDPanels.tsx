@@ -2,32 +2,34 @@ import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link, useLocation } from "@tanstack/react-router";
 import {
-  FactoryAuthoringError,
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  FactoryAuthoringError,
   WorkflowDefId,
   WorkflowDraftId,
   createIntakeWorkflow,
-  type EnvironmentId,
-  type Sha256Hex,
   type DryRunId,
   type FactoryAuthoringSaveDraftInput,
-  type FactoryProjectRole,
-  type FactoryTemplatesCreateVersionInput,
-  type ProjectId,
   type PublishedWorkflowRecord,
   type WorkflowDefinitionV1,
   type WorkflowDefinitionSummary,
   type WorkflowDraftRecord,
   WorkflowDraftConflict,
   type WorkflowExportFormat,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryTemplatesCreateVersionInput } from "@t3tools/contracts/factoryPromptTemplates";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import * as Cause from "effect/Cause";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { intakeStarterDraftId } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react";
 import { Activity, useContext, useEffect, useRef, useState } from "react";
 

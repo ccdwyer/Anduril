@@ -1,11 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
-import {
-  AuthEnvironmentMaintainScope,
-  MIN_MODEL_TOKEN_PRICE,
-  type EnvironmentId,
-  type FactoryRolesListProjectMembersResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { MIN_MODEL_TOKEN_PRICE } from "@t3tools/contracts/factoryPlugins";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";

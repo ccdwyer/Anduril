@@ -6,16 +6,17 @@ import {
   EventId,
   MessageId,
   ProjectId,
-  ProviderInstanceId,
   RunId,
-  ScheduledTaskError,
   ScheduledTaskId,
-  type ScheduledTaskUpsertInput,
   SecretRef,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
-import * as ConfigProvider from "effect/ConfigProvider";
+} from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import {
+  ScheduledTaskError,
+  type ScheduledTaskUpsertInput,
+} from "@t3tools/contracts/scheduledTask";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -45,6 +46,7 @@ import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
+import * as ConfigProvider from "effect/ConfigProvider";
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 

@@ -1,14 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-  SteeringAuthorId,
-  type SteeringSend,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId, type SteeringSend } from "@t3tools/contracts/factorySteering";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

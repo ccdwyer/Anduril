@@ -1,13 +1,7 @@
 import "../../index.css";
-import {
-  FactoryRequestId,
-  NonNegativeInt,
-  ProjectId,
-  SlotId,
-  TrimmedNonEmptyString,
-  WorkerId,
-  type RequestPlacementView,
-} from "@t3tools/contracts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { SlotId, WorkerId, type RequestPlacementView } from "@t3tools/contracts/factoryFleet";
 import { describe, expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";

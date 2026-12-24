@@ -1,14 +1,13 @@
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
 import {
-  type DecisionRecordView,
-  type EnvironmentId,
   FactoryProjectRole,
-  type FactoryRequestId,
   isChatReleaseDecisionId,
   meetsGateRole,
-  ProjectId,
   type ProjectPrincipal,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import type { TimestampFormat } from "@t3tools/contracts/settings";

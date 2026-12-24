@@ -1,11 +1,6 @@
-import { APP_BASE_NAME } from "~/branding";
-import {
-  AuthSettingsWriteScope,
-  type EnvironmentId,
-  type McpStartupFailure,
-  type ProviderThreadId,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthSettingsWriteScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProviderThreadId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { McpStartupFailure } from "@t3tools/contracts/server";
 import { useAtomValue } from "@effect/atom-react";
 import { writeAgentMcpServerOff } from "@t3tools/client-runtime/state/server";
 import { isAgentMcpServerOff, isT3McpServer } from "@t3tools/shared/agentTools";
@@ -19,6 +14,7 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { InlineButton } from "../ui/button";
 import { useMcpSignInDialog } from "./McpSignInDialog";
+import { APP_BASE_NAME } from "~/branding";
 
 const stopRowToggle = (event: KeyboardEvent<HTMLElement>) => event.stopPropagation();
 

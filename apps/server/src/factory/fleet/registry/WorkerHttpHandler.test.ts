@@ -1,17 +1,16 @@
 import { assert, it } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

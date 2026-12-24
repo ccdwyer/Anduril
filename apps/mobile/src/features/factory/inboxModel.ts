@@ -1,17 +1,23 @@
 import { needsUpdate, updateDetail, personalWait } from "@t3tools/shared/factoryInboxCount";
+import type {
+  DecisionRecordView,
+  FactoryDecisionsDecideInput,
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import type {
+  FactoryEvidenceGetRunReportResult,
+  FactoryEvidenceListArtifactsResult,
+} from "@t3tools/contracts/factoryEvidence";
+import type {
+  FactoryExecutionGetCandidateManifestResult,
+  FactoryExecutionCorrelationView,
+} from "@t3tools/contracts/factoryExecution";
+import type { FactoryPreviewListByRequestResult } from "@t3tools/contracts/factoryPreview";
 import {
   chatReleaseDecisionId,
   isChatReleaseDecisionId,
-  type DecisionRecordView,
   type ProjectPrincipal,
   type FactoryRolesListProjectMembersResult,
-  type FactoryExecutionGetCandidateManifestResult,
-  type FactoryExecutionCorrelationView,
-  type FactoryEvidenceGetRunReportResult,
-  type FactoryEvidenceListArtifactsResult,
-  type FactoryDecisionsDecideInput,
-  type FactoryPreviewListByRequestResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
 import {
   needsDecisionNote,
   reviewTicket,

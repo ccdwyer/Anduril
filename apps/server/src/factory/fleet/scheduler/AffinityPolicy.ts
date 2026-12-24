@@ -1,14 +1,14 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  ProjectId,
   SlotId,
   WorkerId,
   type AffinityReassignmentReason,
-  type FactoryRequestId,
   type PlacementHistoryEntry,
   type SlotPoolKind,
   type WorkerCapability,
   type WorkerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

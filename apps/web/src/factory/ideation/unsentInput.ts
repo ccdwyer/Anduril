@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryIdeationSessionView } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIdeationSessionView } from "@t3tools/contracts/factoryIdeation";
 import * as Schema from "effect/Schema";
 
 const PREFIX = "t3code:factory-unsent-input:v1:";

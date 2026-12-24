@@ -25,7 +25,7 @@ import {
   type FactoryExecutionVerifyHeadInput,
   type FactoryExecutionGetVerifyHeadInput,
   type FactoryVerifyHeadRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
 
 import * as Context from "effect/Context";
 

@@ -2,17 +2,12 @@ import { QueueClient } from "../../distributed/QueueClient.ts";
 import { runFleetMigrations } from "../../fleet/registry/FleetMigrations.ts";
 import { liveFeatureProgress } from "../../features/FeatureRecovery.ts";
 import { assert, it } from "@effect/vitest";
-import {
-  createIntakeWorkflow,
-  FactoryAttemptId,
-  FactoryRequestId,
-  FactoryRunId,
-  IntakeOutboxId,
-  lookSentence,
-  ProjectId,
-  SteeringAuthorId,
-  WorkItemId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { IntakeOutboxId, WorkItemId } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
@@ -21,7 +16,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as Statement from "effect/sql/Statement";
@@ -147,7 +142,8 @@ it.effect("counts only the current verified release card and removes its owner o
       ('c','alpha','root','run','review','lint','hash','rev','node',1,30000,'passed','worker:1',30000,1,'hash',1,1)`;
     assert.deepEqual((yield* board)[0]?.buildNotice, ["locations", "Studio", ["Studio"]]);
     const warnings: string[] = [];
-    let query: Effect.Effect<readonly unknown[], SqlError> = sql`SELECT * FROM missing_queue_table`;
+    let query: Effect.Effect<readonly unknown[], SqlError.SqlError> =
+      sql`SELECT * FROM missing_queue_table`;
     const queue = new Proxy(sql, { apply: () => query });
     const emptyBoard = snapshot(sql, projectId, []).pipe(
       Effect.map(({ operations, queueUnavailable }) => ({ operations, queueUnavailable })),

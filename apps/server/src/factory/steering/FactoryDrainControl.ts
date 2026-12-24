@@ -1,10 +1,6 @@
-import {
-  CommandId,
-  FactoryControlMode,
-  FactoryRequestId,
-  FactoryAttemptId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryAttemptId } from "@t3tools/contracts/factory";
+import { FactoryControlMode, type SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

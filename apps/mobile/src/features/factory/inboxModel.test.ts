@@ -1,11 +1,8 @@
 import { personalWait, requestsWaitingFor } from "@t3tools/shared/factoryInboxCount";
-import {
-  CommandId,
-  SteeringDecisionId,
-  SteeringAuthorId,
-  type FactoryDecisionsDecideInput,
-  type FactoryIntakeListWorkItemsResult,
-} from "@t3tools/contracts";
+import { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryDecisionsDecideInput } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { FactoryIntakeListWorkItemsResult } from "@t3tools/contracts/factoryIntake";
+import { SteeringDecisionId, SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { getGT } from "gt-react-native/testing";
 import { comparisonFor, inboxQueue, inboxRows, lookOnWebText } from "@t3tools/shared/factoryInbox";
 import { describe, it, expect, vi } from "vite-plus/test";

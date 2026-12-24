@@ -2,15 +2,11 @@ import { projectAdmissionBase } from "../execution/ProjectJudgment.ts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Random UUIDs for in-process workflow run IDs.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  chatReleaseProblem,
-  FactoryRequestId,
-  FactoryRunId,
-  WorkflowDefId,
-  type ProjectId,
-  type PublishedWorkflowRecord,
-  type WorkflowCompositionNodeStatus,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId, type PublishedWorkflowRecord } from "@t3tools/contracts/factoryAuthoring";
+import { chatReleaseProblem } from "@t3tools/contracts/factoryRoles";
+import type { WorkflowCompositionNodeStatus } from "@t3tools/contracts/factoryWorkflows";
 
 import * as Cause from "effect/Cause";
 
@@ -270,7 +266,7 @@ export const makeInProcessWorkflowStarterLayer = (
           readonly retry: boolean;
           readonly idempotencyKey: string;
           readonly payload: Schema.Json;
-          readonly projectId: import("@t3tools/contracts").ProjectId | undefined;
+          readonly projectId: import("@t3tools/contracts/baseSchemas").ProjectId | undefined;
           readonly startedAtMs: number;
           readonly durable: boolean;
         }) {

@@ -1,22 +1,26 @@
 import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   decodeVisibleAnswer,
   withoutOuterQuotes,
   FACTORY_IDEATION_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
-  MANUAL_PM_PUSH_OCCURRENCE_KEY,
   type FactoryIdeationAcceptVersionInput,
   type FactoryIdeationSessionView,
   type FactoryIdeationSubmitAnswersInput,
-  type FactoryIntakeSubmitManualPushInput,
-  type FactoryRequestId,
-  type FactoryRolesListProjectMembersResult,
-  type ProjectId,
   visibleCriterion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import {
+  FACTORY_INTAKE_WS_METHODS,
+  MANUAL_PM_PUSH_OCCURRENCE_KEY,
+  type FactoryIntakeSubmitManualPushInput,
+} from "@t3tools/contracts/factoryIntake";
+import {
+  FACTORY_ROLES_WS_METHODS,
+  type FactoryRolesListProjectMembersResult,
+} from "@t3tools/contracts/factoryRoles";
 import { approvedSubmitInput } from "@t3tools/shared/factoryApprovedSubmission";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcCommand, createEnvironmentRpcQueryAtomFamily } from "./runtime.ts";

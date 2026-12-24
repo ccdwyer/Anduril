@@ -5,7 +5,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
-import { LeaseRecord } from "@t3tools/contracts";
+import { LeaseRecord } from "@t3tools/contracts/factoryFleet";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Duration from "effect/Duration";

@@ -1,4 +1,4 @@
-import { WorkflowDefinitionV1 } from "@t3tools/contracts";
+import { WorkflowDefinitionV1 } from "@t3tools/contracts/factoryAuthoring";
 import * as Schema from "effect/Schema";
 import { visit } from "jsonc-parser";
 

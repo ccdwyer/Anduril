@@ -1,4 +1,4 @@
-import type { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts";
+import type { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

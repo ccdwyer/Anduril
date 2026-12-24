@@ -1,14 +1,13 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   PROJECT_CHECKS,
   projectCommand,
   projectScripts,
-  type EnvironmentId,
   type PluginProjectBinding,
-  type ProjectId,
   type FactoryCheckScript,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryPlugins";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";

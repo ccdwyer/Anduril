@@ -4,7 +4,7 @@
  * (`claudecode/toolUseId`), Codex in `callId`; without one the server matches the running item.
  * A call id is not a credential: the item it names passes the same checks as a match.
  */
-import type { SteeringUnboundCause } from "@t3tools/contracts";
+import type { SteeringUnboundCause } from "@t3tools/contracts/factorySteering";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

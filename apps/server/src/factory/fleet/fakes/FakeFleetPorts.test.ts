@@ -1,13 +1,10 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes SHA-256 fixture digests in unit tests.
 import * as NodeCrypto from "node:crypto";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactBinding,
-  AuthOrchestrationOperateScope,
-  CheckpointManifest,
-  CriterionId,
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
@@ -18,18 +15,17 @@ import {
   FactoryStepId,
   FactoryWaitClass,
   FactoryWaitId,
-  ProjectId,
-  SlotId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { CheckpointManifest, FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { ArtifactBinding, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";

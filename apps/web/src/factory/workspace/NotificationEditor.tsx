@@ -1,11 +1,11 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FACTORY_NOTIFICATIONS_PLUGIN,
   NotificationRule,
   type FactoryPluginsBindProjectInput,
   type FactoryPluginsListResult,
   type PluginProjectBinding,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";

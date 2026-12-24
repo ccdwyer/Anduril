@@ -1,8 +1,8 @@
-import type { FactoryRolesWhoamiResult, ProjectPrincipal } from "@t3tools/contracts";
+import type { FactoryRolesWhoamiResult, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { msg } from "gt-i18n";
 import type { MessageResolver } from "../../i18n/messages.ts";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 const tagged = (error: unknown): error is { _tag: string; message?: unknown; reason?: unknown } =>
   typeof error === "object" && error !== null && "_tag" in error;

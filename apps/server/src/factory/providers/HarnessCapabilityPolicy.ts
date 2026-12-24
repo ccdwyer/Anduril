@@ -1,16 +1,15 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 qualification IDs.
 import * as NodeCrypto from "node:crypto";
 
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
 import {
   type CompatibilityMatrixRow,
   type CompatibilityMatrixStatus,
   type FactoryAgentRole,
   HarnessCapabilityProfile,
-  NonNegativeInt,
   type ProviderFamily,
-  TrimmedNonEmptyString,
-  type WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryProviders";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

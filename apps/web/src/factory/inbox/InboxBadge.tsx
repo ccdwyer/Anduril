@@ -1,5 +1,6 @@
 import { useAtomSet } from "@effect/atom-react";
-import { type EnvironmentId, type ProjectPrincipal } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { inboxRows, PAGE } from "@t3tools/shared/factoryInbox";
 import { inboxCount, personalWait, type InboxTotal } from "@t3tools/shared/factoryInboxCount";
 import { useGT } from "gt-react";

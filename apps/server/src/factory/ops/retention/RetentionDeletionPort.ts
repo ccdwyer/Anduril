@@ -1,13 +1,12 @@
-import {
-  type ArtifactId,
-  type LegalHoldId,
-  type LegalHoldRecord,
-  type LegalHoldTargetKind,
-  type ProjectId,
-  type RetentionPolicy,
-  type SteeringAuthorId,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  LegalHoldId,
+  LegalHoldRecord,
+  LegalHoldTargetKind,
+  RetentionPolicy,
+} from "@t3tools/contracts/factoryCompliance";
+import type { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

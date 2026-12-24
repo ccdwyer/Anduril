@@ -1,12 +1,9 @@
-import {
-  CanaryRolloutId,
-  ProposalId,
-  Sha256Hex,
-  FactoryRunId,
-  type ManagedPromptTemplateId,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { CanaryRolloutId, ProposalId } from "@t3tools/contracts/factoryImprovement";
+import type { ManagedPromptTemplateId } from "@t3tools/contracts/factoryPromptTemplates";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

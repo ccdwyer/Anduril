@@ -1,16 +1,16 @@
 import * as SqlClient from "effect/sql/SqlClient";
 import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
-  ProjectId,
-  type Sha256Hex,
-  SteeringAuthorId,
   TrustedActionId,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowDraftId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { canonicalDefinitionSha256 } from "./CanonicalSerializer.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

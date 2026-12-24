@@ -1,14 +1,14 @@
 import { STRICT_ROLE_STRENGTH as ROLE_STRENGTH } from "../../roles/GatePolicy.ts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAuthoringError,
-  ProjectId,
-  SteeringAuthorId,
   WorkflowDefId,
   WorkflowDefinitionV1,
   WorkflowDraftId,
   type WorkflowDraftRecord,
   type WorkflowStructuralDiffEntry,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

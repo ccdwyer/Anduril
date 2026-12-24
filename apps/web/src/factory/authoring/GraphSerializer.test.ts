@@ -1,14 +1,12 @@
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   createIntakeWorkflow,
-  PositiveInt,
-  ProjectId,
-  Sha256Hex,
-  TrimmedNonEmptyString,
   TrustedActionId,
   WorkflowDefId,
   WorkflowNodeId,
   type WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import { describe, expect, it } from "vite-plus/test";
 
 import {

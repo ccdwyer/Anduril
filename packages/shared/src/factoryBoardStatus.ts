@@ -1,10 +1,6 @@
-import type {
-  FactoryBoardReason,
-  FactoryExecutionCorrelationView,
-  FactoryNeedsYouRole,
-  FactoryWorkItem,
-  FactoryWorkItemOperation,
-} from "@t3tools/contracts";
+import type { FactoryExecutionCorrelationView } from "@t3tools/contracts/factoryExecution";
+import type { FactoryBoardReason, FactoryNeedsYouRole } from "@t3tools/contracts/factoryInbox";
+import type { FactoryWorkItem, FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 
 /**
  * M5-1: the board's status rules, shared so the board and the Needs you inbox cannot disagree about

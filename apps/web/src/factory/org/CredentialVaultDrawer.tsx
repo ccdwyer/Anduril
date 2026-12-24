@@ -1,13 +1,15 @@
 import {
   NonNegativeInt,
   TrimmedNonEmptyString,
-  type CredentialRecordView,
-  type FactoryOrgRevokeCredentialInput,
-  type FactoryOrgRevokeCredentialResult,
-  type FactoryOrgRotateCredentialInput,
-  type FactoryOrgRotateCredentialResult,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  CredentialRecordView,
+  FactoryOrgRevokeCredentialInput,
+  FactoryOrgRevokeCredentialResult,
+  FactoryOrgRotateCredentialInput,
+  FactoryOrgRotateCredentialResult,
+} from "@t3tools/contracts/factoryOrg";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

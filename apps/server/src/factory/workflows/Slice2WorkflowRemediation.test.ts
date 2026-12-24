@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -9,15 +10,11 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  PositiveInt,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkerId,
-  formatIntakeIdempotencyKey,
-  type WorkflowCallSpec,
-  type WorkflowSendTaskSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import { formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { WorkflowCallSpec, WorkflowSendTaskSpec } from "@t3tools/contracts/factoryWorkflows";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

@@ -3,7 +3,7 @@
  * credentials and sensitive query values, headers pass an allowlist, and an unreadable URL is
  * dropped rather than stored as it came.
  */
-import type { HttpDiagnosticsConfig } from "@t3tools/contracts";
+import type { HttpDiagnosticsConfig } from "@t3tools/contracts/factoryPlugins";
 
 const REDACTED = "REDACTED";
 export const DROPPED_URL = "[unreadable URL removed]";

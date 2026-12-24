@@ -1,10 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  FactoryImprovementError,
-  FactoryRunId,
-  ProjectId,
-  SplitManifestId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { FactoryImprovementError, SplitManifestId } from "@t3tools/contracts/factoryImprovement";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

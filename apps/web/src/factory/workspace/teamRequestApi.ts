@@ -1,8 +1,8 @@
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type FactoryTeamCommand,
   FactoryTeamResponse,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryTeamRequests";
 import * as Schema from "effect/Schema";
 import { fetchFactoryHttp } from "../factoryHttp";
 

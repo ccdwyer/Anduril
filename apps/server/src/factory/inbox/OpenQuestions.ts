@@ -1,4 +1,5 @@
-import type { FactoryRequestId, ProjectId, ThreadId } from "@t3tools/contracts";
+import type { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";

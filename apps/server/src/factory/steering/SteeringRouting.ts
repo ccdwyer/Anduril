@@ -1,10 +1,5 @@
-import {
-  CommandId,
-  FactoryAttemptId,
-  FactoryRequestId,
-  FactoryStepId,
-  RunId,
-} from "@t3tools/contracts";
+import { CommandId, RunId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
 
 import * as Cause from "effect/Cause";
 

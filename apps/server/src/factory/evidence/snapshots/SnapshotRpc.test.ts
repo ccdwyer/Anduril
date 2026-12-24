@@ -1,14 +1,9 @@
 import * as SqlClient from "effect/sql/SqlClient";
 import { assert, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

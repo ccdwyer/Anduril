@@ -2,17 +2,18 @@ import { confirmDialogsFor } from "../../confirmDialog";
 import { RegistryContext } from "@effect/atom-react";
 import "../../index.css";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   createIntakeWorkflow,
-  EnvironmentId,
-  ProjectId,
   FactoryAuthoringError,
   type FactoryAuthoringSaveDraftInput,
   type WorkflowDefinitionV1,
   WorkflowDefId,
   WorkflowDraftId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
 import { VersionPublishBar } from "./VersionPublishBar";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";

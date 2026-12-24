@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryRequestId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import { useEffect, useRef } from "react";
 
 import { useFactoryRequestActivity } from "../activity/FactoryActivityPanel";

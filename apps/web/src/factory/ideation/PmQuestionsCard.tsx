@@ -16,7 +16,7 @@ import {
   visibleCriterion,
   withoutOuterQuotes,
   projectCriterionQuestion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
 import { briefSuggestsLook } from "@t3tools/shared/factoryLookSuggestion";
 import { useGT } from "gt-react";
 import { useState } from "react";

@@ -1,5 +1,6 @@
-import { EnvironmentId, FactoryRunId, ProjectId } from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

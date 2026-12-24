@@ -1,21 +1,22 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:path for server-side worktree root derivation.
 import * as NodePath from "node:path";
 
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, type FactoryIntentRevision } from "@t3tools/contracts/factory";
 import {
-  AuthOrchestrationOperateScope,
-  decisionGateRole,
   FactoryExecutionRevertCheckRefusal,
   FactoryGitHubIssue,
   FactoryExecutionReviewRequirementRefusal,
-  FactoryProjectRole,
-  FactoryRequestId,
-  meetsGateRole,
-  ProjectId,
   type FactoryCandidateReverifyReason,
-  type FactoryIntentRevision,
+} from "@t3tools/contracts/factoryExecution";
+import {
+  decisionGateRole,
+  FactoryProjectRole,
+  meetsGateRole,
   type ProjectAccessAction,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

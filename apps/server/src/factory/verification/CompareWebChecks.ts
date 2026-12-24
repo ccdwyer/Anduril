@@ -1,8 +1,6 @@
-import type {
-  CriterionSpec,
-  FactoryCheckComparison,
-  WebVerifierPresetConfig,
-} from "@t3tools/contracts";
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryCheckComparison } from "@t3tools/contracts/factoryIntake";
+import type { WebVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import { completePng } from "../evidence/artifacts/ReadableProof.ts";
 import { runPresetBuildAtRevision } from "../plugins/verifiers/VerifierRunnerFactory.ts";

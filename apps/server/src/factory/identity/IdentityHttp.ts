@@ -1,8 +1,9 @@
-import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { MCP_CLIENT_SUBJECT, type AuthenticatedSession } from "../../auth/EnvironmentAuth.ts";
 import { ProjectRoleStore } from "../roles/ProjectRoleStore.ts";
 

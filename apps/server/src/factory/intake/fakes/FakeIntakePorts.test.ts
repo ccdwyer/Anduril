@@ -2,23 +2,17 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, describe, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
-  ProjectId,
-  SlotId,
-  TrimmedNonEmptyString,
-  formatIntakeIdempotencyKey,
-  type PilotWorkflowSummary,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import { SlotId } from "@t3tools/contracts/factoryFleet";
+import { formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
+import type { PilotWorkflowSummary } from "@t3tools/contracts/factoryWorkflows";
 import { defineIntakePlugin } from "@t3tools/factory-intake-sdk";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 
 import * as ServerHttp from "../../../http.ts";
 import {

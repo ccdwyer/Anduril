@@ -1,5 +1,8 @@
 import { TechnicalDetails } from "../TechnicalDetails";
-import type { FactoryBugfixProofUnprovenReason, FactoryBugfixProofView } from "@t3tools/contracts";
+import type {
+  FactoryBugfixProofUnprovenReason,
+  FactoryBugfixProofView,
+} from "@t3tools/contracts/factoryExecution";
 import { useGT } from "gt-react";
 
 type Translate = ReturnType<typeof useGT>;

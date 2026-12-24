@@ -1,26 +1,27 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory HMAC/SHA-256 helpers for C2 test fakes.
 import * as NodeCrypto from "node:crypto";
 
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import type { SlotId } from "@t3tools/contracts/factoryFleet";
 import {
-  DetachedTaskId,
   FactoryIntakeError,
-  FactoryRunId,
-  FactoryWorkflowCompError,
   IntakeOutboxId,
-  TrimmedNonEmptyString,
   WorkItemId,
-  WorkflowEdgeId,
   formatIntakeIdempotencyKey,
   type FactoryWorkItem,
   type IntakeCursorState,
+} from "@t3tools/contracts/factoryIntake";
+import {
+  DetachedTaskId,
+  FactoryWorkflowCompError,
+  WorkflowEdgeId,
   type PilotWorkflowSummary,
-  type ProjectId,
-  type SlotId,
   type WorkflowCallSpec,
   type WorkflowCompositionNode,
   type WorkflowCompositionNodeStatus,
   type WorkflowSendTaskSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import {
   runIntakeConformanceChecks,
   type IntakeNormalizedEvent,

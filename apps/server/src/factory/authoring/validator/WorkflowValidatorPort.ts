@@ -1,9 +1,9 @@
 import type {
   FactoryAuthoringError,
-  ProjectAccessAction,
   WorkflowDefinitionV1,
   WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

@@ -1,14 +1,14 @@
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
 import type {
   OrchestrationV2DomainEvent,
   OrchestrationV2Run,
   OrchestrationV2ThreadProjection,
   OrchestrationV2ThreadShell,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import type * as Duration from "effect/Duration";
 import type * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 import type * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 
@@ -72,7 +72,7 @@ export type Step =
   | {
       readonly _tag: "Database";
       readonly summary: string;
-      readonly write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError>;
+      readonly write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
     }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
@@ -173,7 +173,7 @@ export const resumeQueuedRuns = (): Step => ({ _tag: "ResumeQueuedRuns" });
 /** Changes state no command does, such as an operator's freeze or a table that cannot be read. */
 export const database = (
   summary: string,
-  write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError>,
+  write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>,
 ): Step => ({ _tag: "Database", summary, write });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });

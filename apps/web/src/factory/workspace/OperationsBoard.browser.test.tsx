@@ -1,24 +1,25 @@
 import "~/index.css";
 import {
   AuthOrchestrationOperateScope,
-  DEFAULT_SERVER_SETTINGS,
   EnvironmentAuthorizationError,
-  OrchestrationDispatchCommandError,
-  ProviderInstanceId,
-  OrchestrationProjectShell,
-  EnvironmentId,
-  FactoryRequestId,
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import {
   FactoryIntakeListWorkItemsInput,
   type FactoryFeatureProgress,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { OrchestrationDispatchCommandError } from "@t3tools/contracts/orchestrationDispatch";
+import { OrchestrationProjectShell } from "@t3tools/contracts/orchestrationProject";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import * as Schema from "effect/Schema";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { StartFactoryRequest, StartFactoryRequestLink } from "../ideation/StartFactoryRequest";
 import { OperationsBoard } from "./OperationsBoard";
 

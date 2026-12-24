@@ -1,17 +1,15 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  AuthOrchestrationReadScope,
-  FactoryRunId,
-  FailureClusterId,
-  ProjectId,
-  type ProposalId,
-  type Sha256Hex,
-  SteeringAuthorId,
   TrustedActionId,
-  TrimmedNonEmptyString,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { FailureClusterId, type ProposalId } from "@t3tools/contracts/factoryImprovement";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { canonicalDefinitionSha256 } from "../../authoring/registry/CanonicalSerializer.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";

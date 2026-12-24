@@ -1,12 +1,11 @@
 import { REVIEW_EDIT_WARNING } from "@t3tools/shared/factoryWorkflowProposals";
-import {
-  PositiveInt,
-  TrimmedNonEmptyString,
-  type DryRunReport,
-  type WorkflowDefId,
-  type WorkflowExportFormat,
-  type WorkflowValidationResult,
-} from "@t3tools/contracts";
+import { PositiveInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  DryRunReport,
+  WorkflowDefId,
+  WorkflowExportFormat,
+  WorkflowValidationResult,
+} from "@t3tools/contracts/factoryAuthoring";
 import { useGT } from "gt-react";
 import { useState } from "react";
 import { Button } from "../../components/ui/button";

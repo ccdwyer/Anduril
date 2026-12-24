@@ -4,7 +4,7 @@
  * revision the first advanced. The second must never be Applied; the first's Applied waits for
  * slice 4b. Local driver output; no trial is scored.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import {
   type ApplicationRow,

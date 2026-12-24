@@ -1,10 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import { runIntakeConformanceChecks } from "@t3tools/factory-intake-sdk";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

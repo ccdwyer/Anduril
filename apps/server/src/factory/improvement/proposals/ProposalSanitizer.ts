@@ -1,12 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 sanitization digests.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   FactoryImprovementError,
-  type ProjectId,
   type PromotionScope,
-  Sha256Hex,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
 import * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";
 

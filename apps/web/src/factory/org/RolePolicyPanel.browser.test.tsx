@@ -1,12 +1,7 @@
 import "../../index.css";
-import {
-  EnvironmentId,
-  NonNegativeInt,
-  ProjectId,
-  SteeringAuthorId,
-  type OrgProjectPolicyOverride,
-  type OrgRolePolicyRule,
-} from "@t3tools/contracts";
+import { EnvironmentId, NonNegativeInt, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { OrgProjectPolicyOverride, OrgRolePolicyRule } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 

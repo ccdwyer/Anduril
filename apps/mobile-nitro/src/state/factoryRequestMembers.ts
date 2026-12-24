@@ -3,12 +3,9 @@ import {
   type RequestCollaborationScope,
 } from "@t3tools/client-runtime/state/factory-collaboration";
 import { createRuntimeCommand, runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import type {
-  CollaborationSnapshot,
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { CollaborationSnapshot } from "@t3tools/contracts/factoryCollaboration";
 import { useEffect, useState } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

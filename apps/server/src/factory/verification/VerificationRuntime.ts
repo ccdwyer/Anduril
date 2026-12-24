@@ -1,23 +1,23 @@
 import { retainBuild } from "../preview/BuildFiles.ts";
 import { FeatureApprovalGateLive } from "../features/FeatureChildProof.ts";
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  type WebVerifierPresetConfig,
-  type CriterionPlatform,
-  type CriterionSpec,
   type FactoryAttemptId,
   FactoryIntentRevision,
   FactoryLeaseFence,
   FactoryRequestId,
   type FactoryRunId,
   type FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type { CriterionPlatform, CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import {
+  type WebVerifierPresetConfig,
   type PluginManifest,
-  type ProjectId,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
   VerifierPresetConfig,
   type VerifierRunInput,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -697,7 +697,11 @@ export const layerWith = (options: B2RuntimeOptions = {}) => {
                 requestId: input.requestId,
                 cause,
               }).pipe(
-                Effect.as([] as ReadonlyArray<import("@t3tools/contracts").PluginProjectBinding>),
+                Effect.as(
+                  [] as ReadonlyArray<
+                    import("@t3tools/contracts/factoryPlugins").PluginProjectBinding
+                  >,
+                ),
               ),
             ),
           );

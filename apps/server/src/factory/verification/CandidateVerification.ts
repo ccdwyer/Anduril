@@ -1,20 +1,21 @@
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
   type FactoryLeaseFence,
-  type LeaseId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  LOOK_WAITS,
-  parsePersonLook,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
+} from "@t3tools/contracts/factory";
+import {
+  type LeaseId,
+  LOCAL_COORDINATOR_WORKER_ID,
   SlotId,
   WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import { LOOK_WAITS, parsePersonLook } from "@t3tools/contracts/factoryIdeation";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";

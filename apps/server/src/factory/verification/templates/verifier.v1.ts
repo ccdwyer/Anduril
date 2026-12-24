@@ -1,11 +1,8 @@
 import * as Schema from "effect/Schema";
 
-import {
-  BlockedCause,
-  CriterionId,
-  TrimmedNonEmptyString,
-  VerifierPlatform,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { BlockedCause, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { VerifierPlatform } from "@t3tools/contracts/factoryPlugins";
 
 /**
  * B2-4: Independent verifier prompt template (`verifier@1`).

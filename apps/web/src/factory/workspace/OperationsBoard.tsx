@@ -13,17 +13,13 @@ import { AnswerAhead, AnswerButton, AnswerDeadline } from "../steering/BuilderQu
 import { FeatureTickets } from "./FeatureTickets";
 import { createWorkItemsQuery } from "../inbox/inboxRpc";
 import { Link } from "@tanstack/react-router";
-import {
-  MAX_HISTORY_SEARCH_LENGTH,
-  PositiveInt,
-  type EnvironmentId,
-  type FactoryRequestId,
-  type ProjectId,
-  type QueuedBuildChange,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import { PositiveInt, type EnvironmentId, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { QueuedBuildChange } from "@t3tools/contracts/factoryCollaboration";
+import { MAX_HISTORY_SEARCH_LENGTH } from "@t3tools/contracts/factoryIntake";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { QueueWarning } from "../QueueWarning";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { useGT } from "gt-react";
 import {
   ArrowUpRightIcon,

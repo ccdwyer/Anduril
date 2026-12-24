@@ -1,9 +1,6 @@
-import {
-  CollaborationSnapshot,
-  type EnvironmentId,
-  type FactoryRequestId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { CollaborationSnapshot } from "@t3tools/contracts/factoryCollaboration";
 import * as Schema from "effect/Schema";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { randomUUID } from "../../lib/utils";

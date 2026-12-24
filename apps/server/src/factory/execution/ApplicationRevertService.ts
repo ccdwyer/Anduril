@@ -4,14 +4,14 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   FactoryExecutionRevertCheckRefusal,
-  FactoryRequestId,
-  ProjectId,
   REVERT_HELD_UNOPENED,
   REVERT_PR_NOT_CREATED,
-  WebVerifierPresetConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import { WebVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

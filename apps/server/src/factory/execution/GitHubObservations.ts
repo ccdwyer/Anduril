@@ -1,4 +1,4 @@
-import type { FactoryGitHubObservation } from "@t3tools/contracts";
+import type { FactoryGitHubObservation } from "@t3tools/contracts/factoryExecution";
 import type { ExecutionCorrelationRecord } from "./ExecutionLedgerStore.ts";
 
 // Only the RPC read model consumes this. Delivery always reads GitHub.

@@ -1,19 +1,21 @@
 import type { MessageResolver } from "../../i18n/messages";
 import { RegistryContext } from "@effect/atom-react";
 import {
-  type DecisionConflictPair,
-  type DecisionRetrievalResult,
   type EnvironmentId,
-  type FactoryProjectRole,
-  type MemoryProtectionLevel,
   type ProjectId,
-  type ScopedDecisionItem,
-  type SteeringDecisionId,
   type ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  DecisionConflictPair,
+  DecisionRetrievalResult,
+  MemoryProtectionLevel,
+  ScopedDecisionItem,
+} from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT, useMessages } from "gt-react";
 import { useContext, useState } from "react";
 

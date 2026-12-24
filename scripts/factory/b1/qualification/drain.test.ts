@@ -1,4 +1,4 @@
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 import * as NodeSqlite from "node:sqlite";
 
 import { assert, describe, it } from "@effect/vitest";

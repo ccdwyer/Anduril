@@ -4,6 +4,7 @@ import * as NodeOS from "node:os";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Joins test temp paths.
 import * as NodePath from "node:path";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -11,10 +12,8 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

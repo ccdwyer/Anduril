@@ -1,16 +1,13 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
-  FactoryAttemptId,
-  FactoryIntentRevision,
-  FactoryStepId,
   MessageId,
   NodeId,
   RuntimeRequestId,
-  SteeringAuthorId,
-  type SteeringSend,
   ThreadId,
   TurnItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryIntentRevision, FactoryStepId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId, type SteeringSend } from "@t3tools/contracts/factorySteering";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import { expect, it, vi } from "vite-plus/test";

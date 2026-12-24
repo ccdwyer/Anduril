@@ -1,13 +1,25 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
+  MessageId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
-  type FactoryControlMode,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-  MessageId,
+} from "@t3tools/contracts/factory";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import {
+  type FactoryControlMode,
+  SteeringAuthorId,
+  type SteeringReceipt,
+  SteeringSend,
+  SteeringStopSettledBy,
+} from "@t3tools/contracts/factorySteering";
+import {
   FactorySteeringResolutionRefused,
   FactorySteeringSendRefused,
   FactorySteeringStateError,
@@ -15,8 +27,6 @@ import {
   FactorySteeringEscalateRefused,
   FactorySteeringReleaseStopRefused,
   FactorySteeringSetControlRefused,
-  type ProjectPrincipal,
-  SteeringAuthorId,
   type SteeringClarifyInput,
   type SteeringComposerReceipt,
   type SteeringComposerState,
@@ -31,20 +41,15 @@ import {
   type SteeringSetControlInput,
   type SteeringSetControlResult,
   type SteeringGetControlResult,
-  type SteeringReceipt,
   SteeringReceiptStatus,
-  SteeringSend,
   type SteeringSendRequest,
   type SteeringStopInput,
   type SteeringDetectionGap,
   type SteeringFailedStopView,
   type SteeringStopHoldView,
-  SteeringStopSettledBy,
   type SteeringUnheldMessage,
   type SteeringWithdrawInput,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";

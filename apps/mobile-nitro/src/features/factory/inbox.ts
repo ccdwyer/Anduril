@@ -1,11 +1,11 @@
 import { itemName } from "@t3tools/shared/factoryInbox";
 import { needsUpdate } from "@t3tools/shared/factoryInboxCount";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
   FactoryIntakeListWorkItemsResult,
-  FactoryRequestId,
   FactoryWorkItemOperation,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 
 /** Where a request stands, as the phone words it: decisions, holds and progress. */
 export type RequestStatus =

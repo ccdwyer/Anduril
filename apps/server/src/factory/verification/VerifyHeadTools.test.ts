@@ -1,12 +1,10 @@
 import { expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  EnvironmentId,
   FactoryExecutionError,
-  FactoryRequestId,
-  FactoryRunId,
   type FactoryVerifyHeadRun,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Schema from "effect/Schema";

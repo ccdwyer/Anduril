@@ -1,16 +1,16 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  Sha256Hex,
   WorkflowDefinitionV1,
-  type ProjectId,
   type WorkflowDefId,
   type WorkflowExportFormat,
   type WorkflowGraphEdge,
   type WorkflowGraphNode,
   type WorkflowNodeId,
   type WorkflowNodeLayout,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Schema from "effect/Schema";
 import { encodeYamlWorkflow } from "./workflowYaml";
 

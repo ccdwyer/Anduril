@@ -1,8 +1,9 @@
-import { APP_DEV_URL_SCHEME, APP_URL_SCHEME } from "@t3tools/contracts/appIdentity";
-import { EnvironmentId, ProviderInstanceId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as Schema from "effect/Schema";
 import { oauthCallbackUrl } from "./oauthCallback.ts";
 import { providerAuthReturnUrl } from "./providerAuthReturnUrl.ts";
+import { APP_DEV_URL_SCHEME, APP_URL_SCHEME } from "@t3tools/contracts/appIdentity";
 
 export const CodexAuthHandoff = Schema.Struct({
   authorizationUrl: Schema.String.check(Schema.isMaxLength(16_384)),

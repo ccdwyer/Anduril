@@ -1,5 +1,7 @@
 import { ArtifactStorePort } from "../evidence/artifacts/ArtifactStorePort.ts";
-import { createIntakeWorkflow, FactoryIntentRevision, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";

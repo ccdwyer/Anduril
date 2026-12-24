@@ -1,4 +1,4 @@
-import { type Sha256Hex } from "@t3tools/contracts";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

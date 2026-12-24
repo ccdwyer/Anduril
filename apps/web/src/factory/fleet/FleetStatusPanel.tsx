@@ -1,12 +1,15 @@
-import { FLEET_CHECK_IN_TIMEOUT_MS, LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts";
+import {
+  FLEET_CHECK_IN_TIMEOUT_MS,
+  LOCAL_COORDINATOR_WORKER_ID,
+} from "@t3tools/contracts/factoryFleet";
+import type { CheckpointManifest } from "@t3tools/contracts/factoryCheckpoints";
 import type {
-  CheckpointManifest,
   FactoryFleetGetSchedulerStateResult,
   LeaseRecord,
   WorkerDescriptor,
   WorkerIsolationMode,
   WorkerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import type { TimestampFormat } from "@t3tools/contracts/settings";
 import { useGT } from "gt-react";
 

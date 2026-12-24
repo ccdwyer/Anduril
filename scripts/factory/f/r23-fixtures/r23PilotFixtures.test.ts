@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryRunId } from "@t3tools/contracts";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 

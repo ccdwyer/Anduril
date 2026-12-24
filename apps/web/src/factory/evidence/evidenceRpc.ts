@@ -3,15 +3,18 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_EVIDENCE_WS_METHODS,
-  FACTORY_SNAPSHOT_WS_METHODS,
   type FactoryEvidenceGrantExceptionInput,
   type FactoryEvidenceOpenWaiverDecisionInput,
+} from "@t3tools/contracts/factoryEvidence";
+import {
+  FACTORY_SNAPSHOT_WS_METHODS,
   type FactorySnapshotsSetProjectConfigInput,
-} from "@t3tools/contracts";
-import { AsyncResult, type AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factorySnapshots";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { factoryActivityEnvironment } from "../activity/state";

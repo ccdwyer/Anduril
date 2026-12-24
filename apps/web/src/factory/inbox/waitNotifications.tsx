@@ -1,16 +1,15 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { AnyRouter } from "@tanstack/react-router";
-import {
-  AuthOrchestrationOperateScope,
-  QUESTION_REMINDER_MIN_LEFT_MS,
-  type EnvironmentId,
-  type ProjectPrincipal,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { QUESTION_REMINDER_MIN_LEFT_MS } from "@t3tools/contracts/factoryIntake";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { inboxRows, itemName, type Row } from "@t3tools/shared/factoryInbox";
 import { personalWait } from "@t3tools/shared/factoryInboxCount";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { getMessages, msg } from "gt-react";
 import { CircleAlertIcon, MessageCircleQuestionIcon, ShieldQuestionIcon } from "lucide-react";
 

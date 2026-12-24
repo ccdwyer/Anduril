@@ -1,14 +1,14 @@
-import {
-  TrimmedNonEmptyString,
-  type DetachedCancellationPolicy,
-  type FactoryRunId,
-  type FactoryWorkflowsCancelNodeInput,
-  type PilotWorkflowSummary,
-  type SlotHandoffMode,
-  type WorkflowBudget,
-  type WorkflowCompositionNode,
-  type WorkflowCompositionNodeStatus,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
+import type {
+  DetachedCancellationPolicy,
+  FactoryWorkflowsCancelNodeInput,
+  PilotWorkflowSummary,
+  SlotHandoffMode,
+  WorkflowBudget,
+  WorkflowCompositionNode,
+  WorkflowCompositionNodeStatus,
+} from "@t3tools/contracts/factoryWorkflows";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

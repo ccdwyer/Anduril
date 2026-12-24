@@ -14,38 +14,45 @@ import { appEnvName } from "@t3tools/contracts/appIdentity";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  MessageId,
+  PositiveInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts/environment";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import {
   createIntakeWorkflow,
-  DecisionRecordView,
   DryRunId,
-  encodeVisibleAnswer,
-  type FactoryExecutionGetCandidateManifestResult,
-  type FactoryExecutionGetRunTraceResult,
+  TrustedActionId,
+  type WorkflowDefinitionV1,
+  WorkflowDefId,
+  WorkflowDraftId,
+  WorkflowNodeId,
+} from "@t3tools/contracts/factoryAuthoring";
+import { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type {
+  FactoryExecutionGetCandidateManifestResult,
+  FactoryExecutionGetRunTraceResult,
+} from "@t3tools/contracts/factoryExecution";
+import { encodeVisibleAnswer } from "@t3tools/contracts/factoryIdeation";
+import {
   type FactoryFeatureProgress,
   FactoryIntakeError,
   FactoryIntakeListWorkItemsResult,
   FactoryWorkItemOperation,
+  MANUAL_PM_PUSH_OCCURRENCE_KEY,
+  type WorkItemId,
+} from "@t3tools/contracts/factoryIntake";
+import {
   FACTORY_PRODUCTS_PLUGIN,
   FACTORY_REPOSITORY_PLUGIN,
-  FactoryRequestId,
-  FactoryRunId,
-  MANUAL_PM_PUSH_OCCURRENCE_KEY,
-  MessageId,
-  ORCHESTRATION_PROTOCOL_VERSION,
-  PositiveInt,
-  ProjectId,
-  ProviderInstanceId,
-  ThreadId,
-  SteeringAuthorId,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  TrustedActionId,
-  type WorkflowDefinitionV1,
-  type WorkItemId,
-  WorkflowDefId,
-  WorkflowDraftId,
-  WorkflowNodeId,
-  WsRpcGroup,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { reviewStarter } from "@t3tools/shared/factoryWorkflowProposals";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -70,10 +77,14 @@ import * as Layer from "effect/Layer";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as Socket from "effect/socket/Socket";
 import type { FixtureEvent } from "../../../testkit/PublicPathFixture.ts";
-import { RpcClient, RpcSerialization } from "effect/rpc";
-import { Socket } from "effect/socket";
 import { chromium } from "playwright-core";
 
 const isIntakeError = Schema.is(FactoryIntakeError);

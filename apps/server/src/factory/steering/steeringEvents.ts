@@ -1,9 +1,5 @@
-import type {
-  FactoryAttemptId,
-  FactoryRequestId,
-  FactoryStepId,
-  SteeringEventPayload,
-} from "@t3tools/contracts";
+import type { FactoryAttemptId, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import type { SteeringEventPayload } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 

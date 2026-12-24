@@ -1,12 +1,11 @@
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, utf8ToBytes } from "@noble/hashes/utils.js";
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIdeationScenarioCriterionView } from "@t3tools/contracts/factoryIdeation";
 import {
   MAX_INTAKE_IDENTIFIER_LENGTH,
-  TrimmedNonEmptyString,
-  type FactoryIdeationScenarioCriterionView,
   type FactoryIntakeSubmitManualPushInput,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 
 import { truncate } from "./String.ts";
 

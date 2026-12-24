@@ -1,9 +1,6 @@
-import type {
-  EnvironmentId,
-  FactoryProjectRole,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 
 import { useGT } from "gt-react";
 import { useState } from "react";

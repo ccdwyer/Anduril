@@ -1,13 +1,8 @@
-import {
-  type AttributableRunOutcome,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  type ProviderFamily,
-  RunOutcomeId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import { type AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
+import type { ProviderFamily } from "@t3tools/contracts/factoryProviders";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

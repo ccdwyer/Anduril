@@ -9,25 +9,22 @@ import * as Deferred from "effect/Deferred";
 import { runFactoryFeatureMigrations } from "../features/FeatureMigrations.ts";
 import { compareNext, pendingComparisons } from "./CheckComparisons.ts";
 import { boardComparisons, withComparisons } from "../intake/core/BoardComparisons.ts";
+import { NonNegativeInt, TrimmedNonEmptyString, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CriterionId,
-  FACTORY_NOTIFICATIONS_PLUGIN,
   FactoryAttemptId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  lookSentence,
   FactoryIntentRevision,
   FactoryStepId,
-  NonNegativeInt,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  VerdictId,
   FactoryRequestId,
   FactoryRunId,
+} from "@t3tools/contracts/factory";
+import { ArtifactId, CriterionId, Sha256Hex, VerdictId } from "@t3tools/contracts/factoryEvidence";
+import {
+  LOCAL_COORDINATOR_WORKER_ID,
   LeaseRecord,
-  ProjectId,
   WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { FACTORY_NOTIFICATIONS_PLUGIN } from "@t3tools/contracts/factoryPlugins";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";

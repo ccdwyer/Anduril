@@ -1,11 +1,8 @@
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  type FactoryNeedsYou,
-  type FactoryRequestId,
-  type ProjectId,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryNeedsYou } from "@t3tools/contracts/factoryInbox";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { InboxBadge, useInboxRows } from "./InboxBadge";
 import {
   checkPauseText,

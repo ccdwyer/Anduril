@@ -1,8 +1,6 @@
-import {
-  FactoryIntentRevision,
-  type FactoryCandidateReverifyReason,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import type { FactoryCandidateReverifyReason } from "@t3tools/contracts/factoryExecution";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import type { ArtifactStorePort } from "./artifacts/ArtifactStorePort.ts";

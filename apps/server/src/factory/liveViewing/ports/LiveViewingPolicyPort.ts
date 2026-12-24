@@ -1,14 +1,14 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
 import type {
   FactoryLiveViewingError,
-  FactoryProjectRole,
-  FactoryRunId,
   LiveViewingGrant,
   LiveViewingNetworkPath,
   LiveViewingProjectSetting,
   MediaGrantId,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

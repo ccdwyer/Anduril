@@ -1,18 +1,12 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 digests for fixture artifacts & criteria.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  CriterionId,
-  PreviewCardId,
-  ProjectId,
-  SteeringEffectKey,
-  TrimmedNonEmptyString,
-  type CriterionSpec,
-  type PilotConnectorConfig,
-  type PluginManifest,
-  type PreviewCard,
-  type VerifierRunInput,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { PilotConnectorConfig } from "@t3tools/contracts/factoryConnector";
+import { CriterionId, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type { PluginManifest, VerifierRunInput } from "@t3tools/contracts/factoryPlugins";
+import { PreviewCardId, type PreviewCard } from "@t3tools/contracts/factoryPreview";
+import { SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

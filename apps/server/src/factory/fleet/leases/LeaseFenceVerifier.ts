@@ -1,4 +1,4 @@
-import type { WorkerId } from "@t3tools/contracts";
+import type { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

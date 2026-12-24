@@ -7,13 +7,11 @@ import {
 import { createFactoryDecisionEnvironmentAtoms } from "@t3tools/client-runtime/state/factory-decisions";
 import { createFactoryWorkEnvironmentAtoms } from "@t3tools/client-runtime/state/factory-work";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationOperateScope,
-  type EnvironmentId,
-  sessionGrantsScope,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, sessionGrantsScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { msg } from "gt-i18n";
 
 import { connectionAtomRuntime } from "../connection/runtime.ts";

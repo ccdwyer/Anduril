@@ -3,7 +3,7 @@ import { toolLookup, resolveGit, gitEnvironment } from "../verification/TrustedT
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 
-import type { IntegrationContentCheck } from "@t3tools/contracts";
+import type { IntegrationContentCheck } from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

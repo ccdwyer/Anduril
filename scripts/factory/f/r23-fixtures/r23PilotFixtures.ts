@@ -1,16 +1,10 @@
-import {
-  type AttributableRunOutcome,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  type PromotionScope,
-  type ProposalTargetKind,
-  type ProviderFamily,
-  RunOutcomeId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import type { PromotionScope, ProposalTargetKind } from "@t3tools/contracts/factoryImprovement";
+import { type AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
+import type { ProviderFamily } from "@t3tools/contracts/factoryProviders";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";

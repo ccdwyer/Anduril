@@ -4,18 +4,20 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
+  ArtifactId,
+  CriterionId,
   type VerificationArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";

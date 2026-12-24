@@ -1,8 +1,5 @@
-import {
-  type CompatibilityMatrixRow,
-  type ProviderFamily,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
+import type { CompatibilityMatrixRow, ProviderFamily } from "@t3tools/contracts/factoryProviders";
 
 export interface CompatibilityMatrixSummary {
   readonly totalRows: number;

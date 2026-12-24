@@ -1,10 +1,7 @@
 import "../../index.css";
-import {
-  NonNegativeInt,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  type CompatibilityMatrixRow,
-} from "@t3tools/contracts";
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { CompatibilityMatrixRow } from "@t3tools/contracts/factoryProviders";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";

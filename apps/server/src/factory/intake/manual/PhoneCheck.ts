@@ -2,7 +2,10 @@
 import { installedTool, hostToolEnvironment } from "../../verification/TrustedTools.ts";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeUtil from "node:util";
-import type { AndroidVerifierPresetConfig, IosVerifierPresetConfig } from "@t3tools/contracts";
+import type {
+  AndroidVerifierPresetConfig,
+  IosVerifierPresetConfig,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Cache from "effect/Cache";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

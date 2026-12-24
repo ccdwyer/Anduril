@@ -7,15 +7,15 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import { assert, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  FactoryRunId,
-  ProjectId,
-  Sha256Hex,
   TrustedActionId,
   type WorkflowDefinitionV1,
   WorkflowDefId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Clock from "effect/Clock";
@@ -27,7 +27,7 @@ import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import {
   makeFakeTrustedActionRegistry,
@@ -410,7 +410,12 @@ it.live("a try no computer took, or that could not be queued, pauses again and s
 const changeCheck = (state: Fixture) =>
   state.sql`UPDATE factory_trusted_actions SET workspace_dir='/elsewhere'`;
 const refusals: ReadonlyArray<
-  readonly [string, string, (state: Fixture) => Effect.Effect<unknown, SqlError>, Settings?]
+  readonly [
+    string,
+    string,
+    (state: Fixture) => Effect.Effect<unknown, SqlError.SqlError>,
+    Settings?,
+  ]
 > = [
   ["Factory is frozen", "frozen", (state) => state.control("freeze")],
   ["builds are off", "builds_off", () => Effect.void, { builds: "0" }],
@@ -482,7 +487,7 @@ it.live.each(refusals)("refuses to run again when %s", ([, refused, change, sett
 );
 
 const late: ReadonlyArray<
-  readonly [string, string, (state: Fixture) => Effect.Effect<unknown, SqlError>, number?]
+  readonly [string, string, (state: Fixture) => Effect.Effect<unknown, SqlError.SqlError>, number?]
 > = [
   ["Factory is frozen", "frozen", (state) => state.control("freeze")],
   [

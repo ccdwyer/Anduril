@@ -1,4 +1,4 @@
-import { FactoryKnownBoardStates } from "@t3tools/contracts";
+import { FactoryKnownBoardStates } from "@t3tools/contracts/factoryIntake";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import { readBoardOperations as read } from "./BoardOperations.ts";

@@ -1,7 +1,7 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
-import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
+import type { AgentFeedbackMode } from "@t3tools/contracts/settings";
 
 import type { ProviderAdapterRuntimePolicy } from "./ProviderAdapter.ts";
+import { APP_CLI_NAME, APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 
 /** Omit feedback instructions when the tool is disabled. */
 export const AGENT_FEEDBACK_INSTRUCTIONS = {

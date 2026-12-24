@@ -3,7 +3,7 @@
  * revision and follow-ups stay unchanged. No proof or approval is recorded on this build, and with
  * no classifier configured every hold stays ambiguous (Q2); the report names both.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { type ApplicationRow, appliedReportLines, type BlindPeriod } from "./applied.ts";
 import { CALIBRATION_THRESHOLD } from "./calibration.ts";

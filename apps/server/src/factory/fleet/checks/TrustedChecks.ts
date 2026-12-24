@@ -6,13 +6,13 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import { TrustedActionId } from "@t3tools/contracts/factoryAuthoring";
 import {
   FactoryFleetError,
   type FactoryFleetRegisterCheckInput,
   type FactoryFleetRemoveCheckInput,
   type FactoryFleetSetCheckRouteInput,
-  TrustedActionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";

@@ -4,23 +4,22 @@
  * request's PM and the pilot lead, person B holds no role, and a third principal owns the project.
  */
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CommandId,
-  type FACTORY_STEERING_WS_METHODS,
   FactoryAttemptId,
   type FactoryEvent,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  ProviderInstanceId,
-  SteeringAuthorId,
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import {
+  type FACTORY_STEERING_WS_METHODS,
   SteeringSendRequest,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

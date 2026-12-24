@@ -1,14 +1,14 @@
 import { isProjectRoot } from "../roles/RequestRoot.ts";
 import * as SqlClient from "effect/sql/SqlClient";
-import {
-  ArtifactId,
-  FactoryIdeationStoppedChat,
-  FactoryRequestId,
-  ProjectId,
-  type FactoryProjectRole,
-  type ProjectAccessAction,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import { FactoryIdeationStoppedChat } from "@t3tools/contracts/factoryIdeation";
+import type {
+  FactoryProjectRole,
+  ProjectAccessAction,
+  ProjectPrincipal,
+} from "@t3tools/contracts/factoryRoles";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

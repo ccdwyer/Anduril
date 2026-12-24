@@ -4,7 +4,9 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { BackupId, type Sha256Hex, SteeringAuthorId } from "@t3tools/contracts";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

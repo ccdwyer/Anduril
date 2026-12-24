@@ -3,7 +3,7 @@ import type {
   FactoryActivityState,
   FactoryEvent,
   FactoryWaitClass,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
 
 /**
  * The PM-visible activity state (engineering plan 3.2 and 3.3), as frozen by the A-11 register.

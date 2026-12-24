@@ -3,10 +3,14 @@ import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  ArtifactId,
-  AuthOrchestrationReadScope,
-  CriterionId,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -14,20 +18,17 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  NonNegativeInt,
-  ProjectId,
-  RunOutcomeId,
-  SlotId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
   WorkflowDefId,
   WorkflowNodeId,
-  type AttributableRunOutcome,
-  type ScopedDecisionItem,
   type WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { ArtifactId, CriterionId } from "@t3tools/contracts/factoryEvidence";
+import { SlotId } from "@t3tools/contracts/factoryFleet";
+import type { ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { RunOutcomeId, type AttributableRunOutcome } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";

@@ -1,19 +1,20 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content addressing & random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  CheckpointManifest,
-  CheckpointOpenWait,
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import {
+  CheckpointManifest,
+  CheckpointOpenWait,
+  FactoryCheckpointId,
+} from "@t3tools/contracts/factoryCheckpoints";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

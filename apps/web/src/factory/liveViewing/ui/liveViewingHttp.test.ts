@@ -1,4 +1,5 @@
-import { EnvironmentId, FACTORY_LIVE_VIEWING_HTTP_PREFIX } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_LIVE_VIEWING_HTTP_PREFIX } from "@t3tools/contracts/factoryLiveViewing";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { fetchLiveViewing } from "./liveViewingHttp";
 

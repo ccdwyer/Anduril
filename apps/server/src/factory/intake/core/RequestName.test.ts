@@ -1,5 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryRequestId, type FactoryWorkItem, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryWorkItem } from "@t3tools/contracts/factoryIntake";
 import { layer as sqliteLayer } from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";

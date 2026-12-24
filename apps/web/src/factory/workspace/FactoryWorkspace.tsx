@@ -4,12 +4,9 @@ import { AlertChannelNotice } from "./AlertChannelNotice";
 import { FactoryIdentity } from "./FactoryIdentity";
 import { FactoryAccessIssue, JoinFactoryLink, ProjectOwnerCheck } from "./FactoryEntry";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
-import {
-  AuthOrchestrationOperateScope,
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import { Link, useBlocker, useLocation, useNavigate } from "@tanstack/react-router";
 import { useGT } from "gt-react";
 import {

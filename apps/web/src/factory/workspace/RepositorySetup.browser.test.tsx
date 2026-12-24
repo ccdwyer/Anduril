@@ -1,13 +1,11 @@
 import "../../index.css";
-import {
-  EnvironmentId,
-  ProjectId,
-  FACTORY_REPOSITORY_PLUGIN,
-  FactoryPluginError,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_REPOSITORY_PLUGIN, FactoryPluginError } from "@t3tools/contracts/factoryPlugins";
 import * as Cause from "effect/Cause";
 import { RegistryContext } from "@effect/atom-react";
-import { type Atom, AsyncResult, AtomRegistry } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

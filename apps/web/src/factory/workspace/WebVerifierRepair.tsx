@@ -1,13 +1,10 @@
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import {
-  PLAIN_SITE,
-  WebVerifierPresetConfig,
-  type EnvironmentId,
-  type FactoryRolesListProjectMembersResult,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { PLAIN_SITE, WebVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
+import type { FactoryRolesListProjectMembersResult } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";

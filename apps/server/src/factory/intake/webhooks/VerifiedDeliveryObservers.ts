@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { IntakeNormalizedEvent } from "@t3tools/factory-intake-sdk";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";

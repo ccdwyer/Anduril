@@ -6,18 +6,20 @@ import * as NodeCrypto from "node:crypto";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Reads built .apk binary to verify deterministic build identity.
 import * as NodeFS from "node:fs";
 
-import {
-  TrimmedNonEmptyString,
-  type AndroidVerifierPresetConfig,
-  type ArtifactBinding,
-  type ArtifactId,
-  type BlockedCause,
-  type CriterionSpec,
-  type PluginManifest,
-  type VerifierCriterionObservation,
-  type VerifierRunInput,
-  type VerifierRunOutput,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  ArtifactBinding,
+  ArtifactId,
+  BlockedCause,
+  CriterionSpec,
+} from "@t3tools/contracts/factoryEvidence";
+import type {
+  AndroidVerifierPresetConfig,
+  PluginManifest,
+  VerifierCriterionObservation,
+  VerifierRunInput,
+  VerifierRunOutput,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

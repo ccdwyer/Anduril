@@ -6,7 +6,7 @@ import * as Effect from "effect/Effect";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Redacted from "effect/Redacted";
 import * as SqlClient from "effect/sql/SqlClient";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Fleet from "../fleet/registry/FleetRegistryRpc.ts";

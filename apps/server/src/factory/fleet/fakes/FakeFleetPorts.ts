@@ -1,25 +1,17 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory SHA-256 digest for tests.
 import * as NodeCrypto from "node:crypto";
 
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryLeaseFence, type FactoryRequestId } from "@t3tools/contracts/factory";
+import { CheckpointManifest, FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
 import {
-  CheckpointManifest,
-  FactoryCheckpointId,
-  FactoryLeaseFence,
   LeaseId,
   SlotId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   WorkerCredentialId,
   WorkerId,
   type AffinityReassignmentReason,
-  type FactoryProjectRole,
-  type FactoryRequestId,
   type LeaseRecord,
   type PlacementHistoryEntry,
-  type ProjectAccessAction,
-  type ProjectId,
-  type ProjectMemberEntry,
-  type ProjectPrincipal,
   type RequestPlacementView,
   type SchedulerQueueState,
   type SlotPoolKind,
@@ -27,7 +19,14 @@ import {
   type WorkerDescriptor,
   type WorkerIsolationMode,
   type WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import type {
+  FactoryProjectRole,
+  ProjectAccessAction,
+  ProjectMemberEntry,
+  ProjectPrincipal,
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

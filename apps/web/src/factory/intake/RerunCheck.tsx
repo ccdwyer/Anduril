@@ -1,13 +1,13 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   type FactoryCheckRerunRefusal,
   FactoryExecutionError,
-  type FactoryWorkItemOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";

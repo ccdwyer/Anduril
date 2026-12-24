@@ -1,4 +1,5 @@
-import type { CriterionSpec, MobileScreenMarker } from "@t3tools/contracts";
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type { MobileScreenMarker } from "@t3tools/contracts/factoryPlugins";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { decodePng } from "./web/InkCheck.ts";

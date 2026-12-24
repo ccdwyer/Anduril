@@ -9,8 +9,8 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

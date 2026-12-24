@@ -1,4 +1,5 @@
-import { type ProjectId, type WorkflowDefinitionV1, type WorkflowDefId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefinitionV1, WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";

@@ -1,20 +1,21 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content addressing & random UUIDs.
 import * as NodeCrypto from "node:crypto";
 
+import { CommandId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactBinding,
-  ArtifactId,
-  CommandId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import {
+  ArtifactBinding,
+  ArtifactId,
   type VerificationArtifact,
   type VerificationArtifactKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

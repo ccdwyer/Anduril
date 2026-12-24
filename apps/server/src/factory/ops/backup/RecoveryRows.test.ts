@@ -2,9 +2,8 @@ import * as NodeSqlite from "node:sqlite";
 import {
   FactoryKnownExecutionStatus,
   FactoryKnownCandidateVerificationStatus,
-  SteeringDeliveryState,
-  SteeringEffectState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import { SteeringDeliveryState, SteeringEffectState } from "@t3tools/contracts/factorySteering";
 import { assert, it } from "@effect/vitest";
 import { pauseRestoredState } from "./RecoveryState.ts";
 import { accessTables } from "./PortableBackup.ts";

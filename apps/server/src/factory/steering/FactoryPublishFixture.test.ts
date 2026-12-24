@@ -1,18 +1,17 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 // oxlint-disable effecttsgo/node-builtin-import -- the test makes a disposable pilot-shaped home.
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   FactoryAttemptId,
   FactoryEmitterId,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
@@ -24,7 +23,9 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerConfig from "../../config.ts";
 import * as McpToolAccess from "../../mcp/McpToolAccess.ts";

@@ -1,9 +1,70 @@
-import * as C from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import {
+  DecisionRecordView,
+  FACTORY_DECISION_WS_METHODS,
+  FactoryDecisionError,
+  FactoryDecisionsGetResult,
+  FactoryDecisionsListForRequestResult,
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import {
+  CriterionSpec,
+  FACTORY_EVIDENCE_WS_METHODS,
+  FactoryEvidenceGetRunReportResult,
+  FactoryEvidenceListArtifactsResult,
+  VerdictRecord,
+  VerificationArtifact,
+} from "@t3tools/contracts/factoryEvidence";
+import {
+  FACTORY_EXECUTION_WS_METHODS,
+  FactoryExecutionCandidateManifestView,
+  FactoryExecutionCorrelationView,
+  FactoryExecutionGetCandidateManifestResult,
+  FactoryExecutionGetCorrelationResult,
+  FactoryKnownCandidateVerificationStatus,
+  FactoryKnownExecutionStatus,
+  FactoryKnownManifestStatus,
+  ProjectCheck,
+  ProjectJudgment,
+} from "@t3tools/contracts/factoryExecution";
+import {
+  FACTORY_IDEATION_WS_METHODS,
+  FactoryIdeationEngineerNoteView,
+  FactoryIdeationQuestionView,
+  FactoryIdeationSessionView,
+  FactoryIdeationVersionView,
+  FactoryScreenshotAnnotationView,
+  FactoryYoloClearedEntryView,
+} from "@t3tools/contracts/factoryIdeation";
+import {
+  FACTORY_INTAKE_WS_METHODS,
+  FactoryIntakeListWorkItemsResult,
+  FactoryKnownBoardStates,
+  FactoryWorkItem,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts/factoryIntake";
+import {
+  FACTORY_MOBILE_DELIVERY_WS_METHODS,
+  FactoryMobileDeliveryStatus,
+} from "@t3tools/contracts/factoryMobileDelivery";
+import {
+  FACTORY_PREVIEW_WS_METHODS,
+  FactoryPreviewListByRequestResult,
+  PreviewCard,
+} from "@t3tools/contracts/factoryPreview";
+import {
+  FACTORY_ROLES_WS_METHODS,
+  FactoryProjectRole,
+  FactoryRolesListProjectMembersResult,
+  ProjectMemberEntry,
+  ProjectPrincipal,
+} from "@t3tools/contracts/factoryRoles";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as S from "effect/Schema";
 import * as Parser from "effect/SchemaParser";
-import { RpcClient, RpcGroup, type Rpc } from "effect/rpc";
+import * as RpcClient from "effect/rpc/RpcClient";
+import * as RpcGroup from "effect/rpc/RpcGroup";
+import type * as Rpc from "effect/rpc/Rpc";
 import type { WsRpcProtocolClient } from "./protocol.ts";
 import { WsRpcClientGroup } from "./clientGroup.ts";
 
@@ -44,9 +105,9 @@ function known<A>(schema: S.Decoder<A>, values: readonly unknown[]) {
 }
 const rows = S.Array(S.Unknown);
 const item = fallback(
-  C.FactoryWorkItem,
+  FactoryWorkItem,
   S.Struct({
-    ...C.FactoryWorkItem.fields,
+    ...FactoryWorkItem.fields,
     trigger: S.String,
     severity: S.String,
     kind: S.optionalKey(S.String),
@@ -55,7 +116,7 @@ const item = fallback(
     unavailable({ ...rest, trigger: "first_seen" as const, severity: "info" as const }),
 );
 
-const op = C.FactoryWorkItemOperation.fields;
+const op = FactoryWorkItemOperation.fields;
 const operationIdentity = S.Struct({
   workItemId: op.workItemId,
   projectId: op.projectId,
@@ -66,10 +127,10 @@ const operationIdentity = S.Struct({
 });
 // These state columns are open strings on the wire. Check them before a known sibling
 // (such as a completed run) can win the display or approval rules.
-const operation = fallback<C.FactoryWorkItemOperation, typeof operationIdentity.Type>(
+const operation = fallback<FactoryWorkItemOperation, typeof operationIdentity.Type>(
   S.Struct({
     ...op,
-    ...C.FactoryKnownBoardStates.fields,
+    ...FactoryKnownBoardStates.fields,
   }),
   operationIdentity,
   (value) =>
@@ -101,9 +162,9 @@ const operation = fallback<C.FactoryWorkItemOperation, typeof operationIdentity.
 );
 
 const verdict = fallback(
-  C.VerdictRecord,
+  VerdictRecord,
   S.Struct({
-    ...C.VerdictRecord.fields,
+    ...VerdictRecord.fields,
     verdict: S.String,
     blockedCause: S.NullOr(S.String),
   }),
@@ -115,14 +176,14 @@ const verdict = fallback(
 );
 
 const report = fallback(
-  C.FactoryEvidenceGetRunReportResult,
+  FactoryEvidenceGetRunReportResult,
   S.Struct({
-    ...C.FactoryEvidenceGetRunReportResult.fields,
+    ...FactoryEvidenceGetRunReportResult.fields,
     criteria: rows,
     verdicts: S.Array(verdict),
   }),
   (value) => {
-    const criteria = known(C.CriterionSpec, value.criteria);
+    const criteria = known(CriterionSpec, value.criteria);
     const ids = new Set(criteria.map((c) => c.criterionId));
     const verdicts = value.verdicts.filter((v) => ids.has(v.criterionId));
     const accounting = {
@@ -144,10 +205,10 @@ const report = fallback(
 );
 
 const principal = fallback(
-  C.ProjectPrincipal,
+  ProjectPrincipal,
   S.Struct({
-    ...C.ProjectPrincipal.fields,
-    rolesByProject: S.Record(C.ProjectId, rows),
+    ...ProjectPrincipal.fields,
+    rolesByProject: S.Record(ProjectId, rows),
   }),
   (value) =>
     unavailable({
@@ -155,7 +216,7 @@ const principal = fallback(
       rolesByProject: Object.fromEntries(
         Object.entries(value.rolesByProject).map(([id, roles]) => [
           id,
-          known(C.FactoryProjectRole, roles),
+          known(FactoryProjectRole, roles),
         ]),
       ),
     }),
@@ -163,15 +224,15 @@ const principal = fallback(
 
 const correlation = fallback(
   S.Struct({
-    ...C.FactoryExecutionGetCorrelationResult.fields,
+    ...FactoryExecutionGetCorrelationResult.fields,
     correlation: S.Struct({
-      ...C.FactoryExecutionCorrelationView.fields,
-      status: C.FactoryKnownExecutionStatus,
+      ...FactoryExecutionCorrelationView.fields,
+      status: FactoryKnownExecutionStatus,
     }),
-  }) as S.Decoder<C.FactoryExecutionGetCorrelationResult>,
+  }) as S.Decoder<FactoryExecutionGetCorrelationResult>,
   S.Struct({
     correlation: S.Struct({
-      ...C.FactoryExecutionCorrelationView.fields,
+      ...FactoryExecutionCorrelationView.fields,
       githubObservation: S.optionalKey(S.Unknown),
       pendingDelivery: S.optionalKey(S.Unknown),
       repairReason: S.optionalKey(S.Unknown),
@@ -190,44 +251,41 @@ const correlation = fallback(
   }),
 );
 
-const candidateFields = C.FactoryExecutionGetCandidateManifestResult.fields;
+const candidateFields = FactoryExecutionGetCandidateManifestResult.fields;
 const candidate = fallback(
   S.Struct({
     ...candidateFields,
     manifest: S.Struct({
-      ...C.FactoryExecutionCandidateManifestView.fields,
-      status: C.FactoryKnownManifestStatus,
+      ...FactoryExecutionCandidateManifestView.fields,
+      status: FactoryKnownManifestStatus,
     }),
     verification: S.optional(
       S.Struct({
         ...candidateFields.verification.schema.members[0].fields,
-        status: C.FactoryKnownCandidateVerificationStatus,
+        status: FactoryKnownCandidateVerificationStatus,
       }),
     ),
-  }) as S.Decoder<C.FactoryExecutionGetCandidateManifestResult>,
+  }) as S.Decoder<FactoryExecutionGetCandidateManifestResult>,
   S.Struct({
     manifest: S.Struct({
-      ...C.FactoryExecutionCandidateManifestView.fields,
+      ...FactoryExecutionCandidateManifestView.fields,
       sensitiveClearedBy: S.Unknown,
     }),
     projectChecks: S.optional(rows),
     secondReviews: S.optional(rows),
-    projectJudgment: S.optional(S.Struct({ ...C.ProjectJudgment.fields, commands: rows })),
+    projectJudgment: S.optional(S.Struct({ ...ProjectJudgment.fields, commands: rows })),
     verification: S.optional(S.Struct({ detail: S.NullOr(S.String) })),
   }),
   (value) =>
     unavailable(
       {
         manifest: { ...value.manifest, sensitiveClearedBy: null },
-        projectChecks: known(C.ProjectCheck, value.projectChecks ?? []),
+        projectChecks: known(ProjectCheck, value.projectChecks ?? []),
         secondReviews: known(candidateFields.secondReviews.schema.value, value.secondReviews ?? []),
         ...(value.projectJudgment && {
           projectJudgment: {
             ...value.projectJudgment,
-            commands: known(
-              C.ProjectJudgment.fields.commands.value,
-              value.projectJudgment.commands,
-            ),
+            commands: known(ProjectJudgment.fields.commands.value, value.projectJudgment.commands),
           },
         }),
       },
@@ -236,9 +294,9 @@ const candidate = fallback(
 );
 
 const session = fallback(
-  C.FactoryIdeationSessionView,
+  FactoryIdeationSessionView,
   S.Struct({
-    ...C.FactoryIdeationSessionView.fields,
+    ...FactoryIdeationSessionView.fields,
     stage: S.String,
     yoloSensitive: rows,
     frozenCriteria: S.NullOr(rows),
@@ -251,23 +309,23 @@ const session = fallback(
     unavailable({
       ...value,
       stage: "discuss" as const,
-      yoloSensitive: known(C.FactoryYoloClearedEntryView, value.yoloSensitive),
+      yoloSensitive: known(FactoryYoloClearedEntryView, value.yoloSensitive),
       frozenCriteria: null,
-      questions: known(C.FactoryIdeationQuestionView, value.questions),
-      versions: known(C.FactoryIdeationVersionView, value.versions),
-      engineerNotes: known(C.FactoryIdeationEngineerNoteView, value.engineerNotes),
-      annotations: known(C.FactoryScreenshotAnnotationView, value.annotations),
+      questions: known(FactoryIdeationQuestionView, value.questions),
+      versions: known(FactoryIdeationVersionView, value.versions),
+      engineerNotes: known(FactoryIdeationEngineerNoteView, value.engineerNotes),
+      annotations: known(FactoryScreenshotAnnotationView, value.annotations),
     }),
 );
 const brief = S.Struct({ session });
 const delivery = fallback(
-  C.FactoryMobileDeliveryStatus,
+  FactoryMobileDeliveryStatus,
   S.Struct({ state: S.String, reason: S.String }),
   ({ reason }) => unavailable({ state: "not_installed_yet" as const, reason }, reason),
 );
 
 const workItemsPage = S.Struct({
-  ...C.FactoryIntakeListWorkItemsResult.fields,
+  ...FactoryIntakeListWorkItemsResult.fields,
   workItems: S.Array(item),
   operations: S.optional(S.Array(operation)),
 });
@@ -278,7 +336,7 @@ type Reply = {
 }[ClientRpc["_tag"]];
 const replies = new Map<string, S.Top>([
   [
-    C.FACTORY_INTAKE_WS_METHODS.listWorkItems,
+    FACTORY_INTAKE_WS_METHODS.listWorkItems,
     fallback(
       workItemsPage,
       S.Struct({ ...workItemsPage.fields, queueUnavailable: S.String }),
@@ -286,62 +344,61 @@ const replies = new Map<string, S.Top>([
     ),
   ],
   [
-    C.FACTORY_INTAKE_WS_METHODS.submitManualPush,
+    FACTORY_INTAKE_WS_METHODS.submitManualPush,
     S.Struct({ workItem: item, deduplicated: S.Boolean }),
   ],
-  [C.FACTORY_ROLES_WS_METHODS.whoami, S.Struct({ principal })],
+  [FACTORY_ROLES_WS_METHODS.whoami, S.Struct({ principal })],
   [
-    C.FACTORY_ROLES_WS_METHODS.listProjectMembers,
-    fallback(C.FactoryRolesListProjectMembersResult, S.Struct({ members: rows }), (value) =>
-      unavailable({ members: known(C.ProjectMemberEntry, value.members) }),
+    FACTORY_ROLES_WS_METHODS.listProjectMembers,
+    fallback(FactoryRolesListProjectMembersResult, S.Struct({ members: rows }), (value) =>
+      unavailable({ members: known(ProjectMemberEntry, value.members) }),
     ),
   ],
   [
-    C.FACTORY_DECISION_WS_METHODS.listForRequest,
-    fallback(C.FactoryDecisionsListForRequestResult, S.Struct({ decisions: rows }), (value) =>
-      unavailable({ decisions: known(C.DecisionRecordView, value.decisions) }),
+    FACTORY_DECISION_WS_METHODS.listForRequest,
+    fallback(FactoryDecisionsListForRequestResult, S.Struct({ decisions: rows }), (value) =>
+      unavailable({ decisions: known(DecisionRecordView, value.decisions) }),
     ),
   ],
   [
-    C.FACTORY_DECISION_WS_METHODS.getDecision,
-    fallback(C.FactoryDecisionsGetResult, S.Struct({ decision: S.ObjectKeyword }), () =>
+    FACTORY_DECISION_WS_METHODS.getDecision,
+    fallback(FactoryDecisionsGetResult, S.Struct({ decision: S.ObjectKeyword }), () =>
       unavailable({ decision: null }),
     ),
   ],
-  [C.FACTORY_EXECUTION_WS_METHODS.getCorrelation, correlation],
-  [C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest, candidate],
-  [C.FACTORY_EVIDENCE_WS_METHODS.getRunReport, report],
+  [FACTORY_EXECUTION_WS_METHODS.getCorrelation, correlation],
+  [FACTORY_EXECUTION_WS_METHODS.getCandidateManifest, candidate],
+  [FACTORY_EVIDENCE_WS_METHODS.getRunReport, report],
   [
-    C.FACTORY_EVIDENCE_WS_METHODS.listArtifacts,
+    FACTORY_EVIDENCE_WS_METHODS.listArtifacts,
     fallback(
-      C.FactoryEvidenceListArtifactsResult,
-      S.Struct({ ...C.FactoryEvidenceListArtifactsResult.fields, artifacts: rows }),
-      (value) =>
-        unavailable({ ...value, artifacts: known(C.VerificationArtifact, value.artifacts) }),
+      FactoryEvidenceListArtifactsResult,
+      S.Struct({ ...FactoryEvidenceListArtifactsResult.fields, artifacts: rows }),
+      (value) => unavailable({ ...value, artifacts: known(VerificationArtifact, value.artifacts) }),
     ),
   ],
   [
-    C.FACTORY_PREVIEW_WS_METHODS.listByRequest,
-    fallback(C.FactoryPreviewListByRequestResult, S.Struct({ cards: rows }), (value) =>
-      unavailable({ cards: known(C.PreviewCard, value.cards) }),
+    FACTORY_PREVIEW_WS_METHODS.listByRequest,
+    fallback(FactoryPreviewListByRequestResult, S.Struct({ cards: rows }), (value) =>
+      unavailable({ cards: known(PreviewCard, value.cards) }),
     ),
   ],
-  [C.FACTORY_IDEATION_WS_METHODS.getSession, brief],
-  [C.FACTORY_IDEATION_WS_METHODS.submitAnswers, brief],
-  [C.FACTORY_IDEATION_WS_METHODS.acceptVersion, brief],
-  [C.FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt, delivery],
-  [C.FACTORY_MOBILE_DELIVERY_WS_METHODS.status, delivery],
+  [FACTORY_IDEATION_WS_METHODS.getSession, brief],
+  [FACTORY_IDEATION_WS_METHODS.submitAnswers, brief],
+  [FACTORY_IDEATION_WS_METHODS.acceptVersion, brief],
+  [FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt, delivery],
+  [FACTORY_MOBILE_DELIVERY_WS_METHODS.status, delivery],
 ] satisfies Reply[]);
 
-const decide = C.FACTORY_DECISION_WS_METHODS.decide;
+const decide = FACTORY_DECISION_WS_METHODS.decide;
 const decideRpc = WsRpcClientGroup.requests.get(decide) as Extract<
   ClientRpc,
   { _tag: typeof decide }
 >;
 const acknowledgement = S.Struct({
   duplicate: S.Boolean,
-  decision: fallback<C.DecisionRecordView | null, object>(
-    S.NullOr(C.DecisionRecordView),
+  decision: fallback<DecisionRecordView | null, object>(
+    S.NullOr(DecisionRecordView),
     S.ObjectKeyword,
     () => null,
   ),
@@ -365,7 +422,7 @@ export const makePhoneClient = RpcClient.make(phoneGroup).pipe(
       send(...args).pipe(
         Effect.filterOrFail(
           (value) => !value || value.decision !== null,
-          () => new C.FactoryDecisionError({ reason: "card_conflict", message: "Update required" }),
+          () => new FactoryDecisionError({ reason: "card_conflict", message: "Update required" }),
         ),
       )) as WsRpcProtocolClient[typeof decide];
     return { ...client, [decide]: checked };

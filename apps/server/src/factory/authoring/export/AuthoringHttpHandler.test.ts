@@ -1,18 +1,17 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { AuthSessionId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
-  AuthSessionId,
-  ProjectId,
-  SteeringAuthorId,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowDraftId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 
 import * as EnvironmentAuth from "../../../auth/EnvironmentAuth.ts";

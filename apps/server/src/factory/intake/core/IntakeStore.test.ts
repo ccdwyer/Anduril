@@ -1,12 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
-import {
-  FactoryRequestId,
-  FactoryRunId,
-  WorkItemId,
-  ProjectId,
-  TrimmedNonEmptyString,
-  formatIntakeIdempotencyKey,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkItemId, formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

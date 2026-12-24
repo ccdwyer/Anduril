@@ -1,14 +1,12 @@
 import {
   PositiveInt,
   TrimmedNonEmptyString,
+  type EnvironmentId,
+} from "@t3tools/contracts/baseSchemas";
+import {
   WorkflowNodeId,
   type DryRunReport,
-  type Sha256Hex,
   type DryRunId,
-  type EnvironmentId,
-  type FactoryTemplatesCreateVersionInput,
-  type ManagedPromptTemplateId,
-  type PromptTemplateVersionRecord,
   type TrustedActionDescriptor,
   type WorkflowDefinitionV1,
   type WorkflowDraftConflict,
@@ -16,7 +14,13 @@ import {
   type WorkflowGraphNode,
   type WorkflowNodeKind,
   type WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type {
+  FactoryTemplatesCreateVersionInput,
+  ManagedPromptTemplateId,
+  PromptTemplateVersionRecord,
+} from "@t3tools/contracts/factoryPromptTemplates";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { Activity, useState } from "react";

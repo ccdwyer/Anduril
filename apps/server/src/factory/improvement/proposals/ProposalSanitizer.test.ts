@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryImprovementError, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryImprovementError } from "@t3tools/contracts/factoryImprovement";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";

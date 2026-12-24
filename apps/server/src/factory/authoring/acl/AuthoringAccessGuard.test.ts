@@ -1,14 +1,12 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
-  type FactoryProjectRole,
-  ProjectId,
-  type ProjectPrincipal,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { FactoryProjectRole, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

@@ -1,18 +1,16 @@
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
 import { emptyFactoryActivityProjection } from "@t3tools/shared/factoryActivity";
+import { EnvironmentId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  EnvironmentId,
-  FactoryRequestId,
-  ProjectId,
   SlotId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
   WorkerId,
   type FactoryFleetGetSchedulerStateResult,
-  type ProjectPrincipal,
   type RequestPlacementView,
   type WorkerDescriptor,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";

@@ -6,27 +6,26 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, describe, it } from "@effect/vitest";
+import { ThreadId, TrimmedNonEmptyString, CommandId } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CriterionId,
-  ExceptionWaiverId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  lookSentence,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import {
+  ArtifactId,
+  CriterionId,
+  ExceptionWaiverId,
   VerdictId,
-  CommandId,
   waiverDecisionId,
   type CriterionSpec,
-  type DecisionRecordView,
   type VerificationArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as ConfigProvider from "effect/ConfigProvider";

@@ -8,13 +8,13 @@ import * as NodeHttps from "node:https";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
 import type {
-  CriterionSpec,
   IosVerifierPresetConfig,
   MobileScreenMarker,
   MobileSetupStep,
   VerifierLoginConfig,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

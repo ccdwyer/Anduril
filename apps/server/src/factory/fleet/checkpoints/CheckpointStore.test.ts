@@ -2,9 +2,9 @@
 import * as NodeCrypto from "node:crypto";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
@@ -13,11 +13,9 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryWaitId,
-  ProjectId,
-  SlotId,
-  TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";

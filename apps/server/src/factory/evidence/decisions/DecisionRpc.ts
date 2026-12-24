@@ -1,10 +1,9 @@
 import { detachedReason } from "../../execution/RestoredCandidate.ts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
   APPROVED_WITHOUT_NOTE,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CHAT_RELEASE_STEP_ID,
-  chatReleaseDecisionId,
   FactoryDecisionError,
   type FactoryDecisionsDecideInput,
   type FactoryDecisionsDecideResult,
@@ -12,16 +11,17 @@ import {
   type FactoryDecisionsGetResult,
   type FactoryDecisionsListForRequestInput,
   type FactoryDecisionsListForRequestResult,
-  type FactoryRequestId,
-  FactoryRunId,
   type DecisionRecordView,
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import {
+  CHAT_RELEASE_STEP_ID,
+  chatReleaseDecisionId,
   isChatReleaseDecisionId,
   meetsGateRole,
   decisionGateRole,
   FactoryProjectRole,
-  ProjectId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { BudgetEnforcementPort } from "../../org/budgets/BudgetEnforcementPort.ts";
 import * as BudgetTracker from "../../org/budgets/BudgetTracker.ts";
 import * as RunOutcomeLedger from "../../org/budgets/RunOutcomeLedger.ts";

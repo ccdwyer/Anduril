@@ -1,9 +1,5 @@
-import {
-  FactoryAttemptId,
-  FactoryIntentRevision,
-  FactoryStepId,
-  ThreadId,
-} from "@t3tools/contracts";
+import { ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAttemptId, FactoryIntentRevision, FactoryStepId } from "@t3tools/contracts/factory";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";

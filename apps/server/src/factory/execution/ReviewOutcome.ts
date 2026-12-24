@@ -1,8 +1,8 @@
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import {
-  FactoryAuthoringError,
   FactoryExecutionError,
   type FactoryExecutionGetCandidateManifestResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
 import { REVIEW_NODE_ID } from "@t3tools/shared/factoryWorkflowProposals";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

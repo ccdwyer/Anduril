@@ -3,12 +3,13 @@ import {
   AuthEnvironmentMaintainScope,
   AuthFilesystemReadScope,
   AuthSettingsWriteScope,
-  BackupCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { BackupCommand } from "@t3tools/contracts/computerSetup";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { EnvironmentAuth, type AuthenticatedSession } from "../../../auth/EnvironmentAuth.ts";
 import { deriveAuthClientMetadata } from "../../../auth/utils.ts";
 import { canManageServerSetup } from "../../../project/ComputerSetupHttp.ts";

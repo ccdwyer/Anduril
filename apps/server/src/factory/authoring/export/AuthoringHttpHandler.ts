@@ -1,4 +1,4 @@
-import type { FactoryAuthoringError } from "@t3tools/contracts";
+import type { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 

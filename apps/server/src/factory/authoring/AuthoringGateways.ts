@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAuthoringError,
   type FactoryAuthoringExportDefinitionInput,
@@ -22,6 +23,11 @@ import {
   type FactoryAuthoringSaveDraftResult,
   type FactoryAuthoringValidateDefinitionInput,
   type FactoryAuthoringValidateDefinitionResult,
+  type WorkflowDefId,
+  type WorkflowExportFormat,
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
   FactoryTemplateError,
   type FactoryTemplatesCreateVersionInput,
   type FactoryTemplatesCreateVersionResult,
@@ -29,11 +35,7 @@ import {
   type FactoryTemplatesGetVersionResult,
   type FactoryTemplatesListInput,
   type FactoryTemplatesListResult,
-  type ProjectId,
-  type Sha256Hex,
-  type WorkflowDefId,
-  type WorkflowExportFormat,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPromptTemplates";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

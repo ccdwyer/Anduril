@@ -1,4 +1,5 @@
-import { FACTORY_LIVE_VIEWING_HTTP_PREFIX, type EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_LIVE_VIEWING_HTTP_PREFIX } from "@t3tools/contracts/factoryLiveViewing";
 import { fetchFactoryHttp } from "../../factoryHttp";
 export async function fetchLiveViewing(
   environmentId: EnvironmentId,

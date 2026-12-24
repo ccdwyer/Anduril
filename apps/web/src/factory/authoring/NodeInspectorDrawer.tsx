@@ -1,19 +1,24 @@
 import {
   PositiveInt,
   TrimmedNonEmptyString,
-  WorkflowNodeId,
-  type DetachedCancellationPolicy,
   type EnvironmentId,
-  type FactoryProjectRole,
-  type KnownWorkerCapability,
-  type ManagedPromptTemplateId,
-  type PromptTemplateVersionRecord,
+} from "@t3tools/contracts/baseSchemas";
+import {
+  WorkflowNodeId,
   type WorkflowGraphEdge,
-  type SlotHandoffMode,
-  type SlotPoolKind,
   type StepBudgetSpec,
   type WorkflowGraphNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { KnownWorkerCapability, SlotPoolKind } from "@t3tools/contracts/factoryFleet";
+import type {
+  ManagedPromptTemplateId,
+  PromptTemplateVersionRecord,
+} from "@t3tools/contracts/factoryPromptTemplates";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type {
+  DetachedCancellationPolicy,
+  SlotHandoffMode,
+} from "@t3tools/contracts/factoryWorkflows";
 import { useGT } from "gt-react";
 import { useId, useState } from "react";
 

@@ -1,4 +1,5 @@
-import type { FactoryRequestId, FactoryStepId, SteeringEffectKey } from "@t3tools/contracts";
+import type { FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import type { SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

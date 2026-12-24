@@ -1,10 +1,9 @@
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, type FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   type ArtifactId,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   FactoryEvidenceError,
-  FactoryIntentRevision,
-  type FactoryRequestId,
   type FactoryEvidenceGetArtifactInput,
   type FactoryEvidenceGetArtifactResult,
   type FactoryEvidenceGetRunReportInput,
@@ -15,16 +14,11 @@ import {
   type FactoryEvidenceListArtifactsResult,
   type FactoryEvidenceOpenWaiverDecisionInput,
   type FactoryEvidenceOpenWaiverDecisionResult,
-  LOOK_WAITS,
-  parsePersonLook,
-  ProjectId,
-  type SteeringAuthorId,
   type VerificationArtifact,
-  type SteeringDecisionCard,
   waiverDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { LOOK_WAITS, parsePersonLook } from "@t3tools/contracts/factoryIdeation";
+import type { SteeringAuthorId, SteeringDecisionCard } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";

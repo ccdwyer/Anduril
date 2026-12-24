@@ -1,4 +1,4 @@
-import type { FactoryMobileDeliveryStatus } from "@t3tools/contracts";
+import type { FactoryMobileDeliveryStatus } from "@t3tools/contracts/factoryMobileDelivery";
 import { describe, expect, it } from "@effect/vitest";
 import { mSource } from "gt-i18n";
 

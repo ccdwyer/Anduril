@@ -1,12 +1,15 @@
 import {
+  NonNegativeInt,
+  TrimmedNonEmptyString,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import type { ExecutionEnvironmentPlatformOs } from "@t3tools/contracts/environment";
+import {
   builderRepairCommand,
   LOCAL_COORDINATOR_WORKER_ID,
   FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryFleetError,
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-  type EnvironmentId,
-  type ExecutionEnvironmentPlatformOs,
   type FactoryFleetDrainWorkerInput,
   type FactoryFleetResumeWorkerInput,
   type FactoryFleetEnrollWorkerInput,
@@ -21,8 +24,7 @@ import {
   type WorkerDescriptor,
   type WorkerIsolationMode,
   type WorkerOs,
-  type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import { APP_REPOSITORY_URL } from "@t3tools/contracts/appIdentity";
 import { builderMismatchText } from "@t3tools/shared/factoryInbox";
 import * as Base64Url from "effect/encoding/Base64Url";

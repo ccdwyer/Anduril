@@ -1,5 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
-import { FactoryActivityProjection, type FactoryEvent } from "@t3tools/contracts";
+import { FactoryActivityProjection, type FactoryEvent } from "@t3tools/contracts/factory";
 import * as Schema from "effect/Schema";
 
 import {

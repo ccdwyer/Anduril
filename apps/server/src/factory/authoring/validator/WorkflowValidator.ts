@@ -7,7 +7,6 @@ import { canonicalDefinitionSha256 } from "../registry/CanonicalSerializer.ts";
 import { routeIssues, validateBranchExpressionSyntax } from "../../interpreter/BranchRouting.ts";
 import { STRICT_ROLE_STRENGTH as ROLE_STRENGTH } from "../../roles/GatePolicy.ts";
 import {
-  type ManagedPromptTemplateId,
   type WorkflowDefinitionV1,
   type WorkflowGraphEdge,
   type WorkflowGraphNode,
@@ -15,7 +14,8 @@ import {
   WorkflowNodeKind,
   type WorkflowValidationIssue,
   type WorkflowValidationResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { ManagedPromptTemplateId } from "@t3tools/contracts/factoryPromptTemplates";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

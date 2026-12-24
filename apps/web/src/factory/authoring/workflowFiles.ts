@@ -1,12 +1,11 @@
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   createIntakeWorkflow,
-  type ProjectId,
-  TrimmedNonEmptyString,
   WorkflowDefId,
   type WorkflowDefinitionV1,
   WorkflowNodeId,
   type WorkflowExportFormat,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";
 import { decodeJsonWorkflow, WorkflowFileError } from "./workflowFilesValidation";

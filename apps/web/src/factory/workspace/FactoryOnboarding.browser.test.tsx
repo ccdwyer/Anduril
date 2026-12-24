@@ -1,21 +1,22 @@
 import "../../index.css";
 import { createMemoryHistory } from "@tanstack/react-router";
+import { ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_ORG_WS_METHODS } from "@t3tools/contracts/factoryOrg";
 import {
-  FactoryProjectRole,
-  FACTORY_ORG_WS_METHODS,
   FACTORY_PLUGIN_WS_METHODS,
   FACTORY_REPOSITORY_PLUGIN,
   type FactoryPluginsBindProjectInput,
-  SteeringAuthorId,
+} from "@t3tools/contracts/factoryPlugins";
+import {
+  FactoryProjectRole,
   FactoryRolesError,
   type ProjectMemberEntry,
   type FactoryRolesSetProjectRoleInput,
   FACTORY_ROLES_WS_METHODS,
-  WS_METHODS,
-  type ProjectMutation,
-  ProjectId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { ProjectMutation } from "@t3tools/contracts/project";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

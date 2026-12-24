@@ -1,15 +1,14 @@
 import { TechnicalDetails } from "../TechnicalDetails";
-import { MANUAL_PM_PUSH_PLUGIN_NAME } from "@t3tools/contracts";
+import { MANUAL_PM_PUSH_PLUGIN_NAME } from "@t3tools/contracts/factoryIntake";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  EnvironmentId,
   FactoryIntakeTriggerPollNowInput,
   FactoryWorkItem,
   FactoryWorkItemOperation,
   IntakeCursorState,
   IntakeSeverity,
   IntakeTriggerKind,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import { needsReconciliation } from "@t3tools/shared/factoryBoardStatus";
 import { useGT } from "gt-react";
 import { type ReactNode, useState } from "react";

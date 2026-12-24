@@ -1,17 +1,15 @@
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  AuthOrchestrationReadScope,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";

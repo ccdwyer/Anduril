@@ -4,8 +4,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import type { ServerInstallation } from "@t3tools/contracts";
-import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
+import type { ServerInstallation } from "@t3tools/contracts/environment";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveCommandPath } from "@t3tools/shared/shell";
 
@@ -15,6 +14,7 @@ import {
   readPosixLauncherTarget,
   resolveLauncherPath,
 } from "../cloud/pinnedRuntime.ts";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 
 const PINNED_RUNTIME_ENTRY = new RegExp(`^(.*)/runtime/versions/[^/]+/${APP_CLI_NAME}$`);
 const MAX_SYMLINK_HOPS = 40;

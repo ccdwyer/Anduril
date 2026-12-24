@@ -1,13 +1,8 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { Link } from "@tanstack/react-router";
 import { buildThreadRouteParams } from "../../threadRoutes";
-import {
-  type WorkflowDefId,
-  type EnvironmentId,
-  type ProjectId,
-  ThreadId,
-  type WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+import { type EnvironmentId, type ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefId, WorkflowDefinitionV1 } from "@t3tools/contracts/factoryAuthoring";
 import { useGT, useMessages } from "gt-react";
 import { ArrowUpIcon, MessagesSquareIcon, WorkflowIcon } from "lucide-react";
 import { useState, useRef, useEffect, useId } from "react";

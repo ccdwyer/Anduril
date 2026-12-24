@@ -1,13 +1,12 @@
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   type BudgetBreachReason,
   type BudgetCapSpec,
   type BudgetScopeKind,
   type BudgetUsageView,
-  FactoryRequestId,
   OrgBudgetId,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryOrg";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

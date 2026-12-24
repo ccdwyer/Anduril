@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
-import { ProjectId, type WorkflowDefinitionV1 } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkflowDefinitionV1 } from "@t3tools/contracts/factoryAuthoring";
 
 import { parseSetupProposals, reviewStarter, starterReview } from "./factoryWorkflowProposals.ts";
 

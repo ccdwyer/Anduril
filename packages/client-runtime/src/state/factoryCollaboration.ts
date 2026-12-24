@@ -1,11 +1,8 @@
-import {
-  CollaborationSnapshot,
-  type EnvironmentId,
-  type FactoryRequestId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { CollaborationSnapshot } from "@t3tools/contracts/factoryCollaboration";
 import * as Effect from "effect/Effect";
-import { FetchHttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Schema from "effect/Schema";
 
 import * as EnvironmentRegistry from "../connection/registry.ts";

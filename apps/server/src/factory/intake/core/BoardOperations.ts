@@ -1,17 +1,18 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { type FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
 import {
-  CHAT_RELEASE_DECISION_SUFFIX,
-  WorkflowDefId,
   FactoryIntakeError,
   FactoryFeatureProgress,
   type FactoryBuilderQuestion,
-  type FactoryRequestId,
-  FactoryRunId,
-  type FactoryProjectRole,
   type FactoryWorkItem,
   type FactoryWorkItemOperation,
-  type ProjectId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
+import {
+  CHAT_RELEASE_DECISION_SUFFIX,
+  type FactoryProjectRole,
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { classifyOperation } from "@t3tools/shared/factoryBoardStatus";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

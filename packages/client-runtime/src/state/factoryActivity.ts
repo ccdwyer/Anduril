@@ -2,14 +2,14 @@ import {
   FACTORY_WS_METHODS,
   type FactoryActivityProjection,
   type FactoryActivityStreamItem,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
 import { foldFactoryEvents } from "@t3tools/shared/factoryActivity";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Schedule from "effect/Schedule";
 import * as Stream from "effect/Stream";
-import type { Atom } from "effect/reactivity";
+import type * as Atom from "effect/reactivity/Atom";
 
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import { createEnvironmentRpcSubscriptionAtomFamily } from "./runtime.ts";

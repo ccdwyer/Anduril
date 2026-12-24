@@ -5,7 +5,7 @@ import type {
   LiveViewingNetworkPath,
   LiveViewingPathMeasurement,
   LiveViewingSessionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

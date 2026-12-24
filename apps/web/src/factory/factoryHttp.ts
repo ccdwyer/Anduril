@@ -1,10 +1,11 @@
 import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
 import { executeConnectedEnvironmentHttpRequest } from "@t3tools/client-runtime/state/environmentHttpAuth";
-import { FACTORY_LIVE_VIEWING_HTTP_PREFIX, type EnvironmentId } from "@t3tools/contracts";
-import { FetchHttpClient } from "effect/http";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_LIVE_VIEWING_HTTP_PREFIX } from "@t3tools/contracts/factoryLiveViewing";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";

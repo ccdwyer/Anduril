@@ -1,6 +1,6 @@
 import "../../index.css";
 import type { FactoryActivityClientState } from "@t3tools/client-runtime/state/factory-activity";
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 import {
   FACTORY_TURN_ENDED,
   FACTORY_TURN_STARTED,
@@ -11,7 +11,8 @@ import {
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { EnvironmentId, FactoryRequestId } from "@t3tools/contracts";
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import { render } from "../../../test/render";
 import { FactoryActivityPanel } from "./FactoryActivityPanel";
 import { FactoryActivityPanelView } from "./FactoryActivityPanelView";

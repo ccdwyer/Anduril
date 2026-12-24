@@ -1,5 +1,6 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
@@ -11,10 +12,8 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  OrgBudgetId,
-  ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { OrgBudgetId } from "@t3tools/contracts/factoryOrg";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";

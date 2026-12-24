@@ -7,24 +7,28 @@ import * as NodePath from "node:path";
 import * as NodeOS from "node:os";
 import * as NodeUtil from "node:util";
 
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   ArtifactId,
+  Sha256Hex,
+  VerdictId,
+  type BlockedCause,
+  type CriterionPlatform,
+  type VerdictRecord,
+} from "@t3tools/contracts/factoryEvidence";
+import {
   matchesWebSteps,
   parsePersonLook,
   parseWebExpectation,
-  Sha256Hex,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  VerdictId,
-  type WebVerifierPresetConfig,
-  type BlockedCause,
-  type CriterionPlatform,
-  type PluginManifest,
-  type VerdictRecord,
-  type VerifierCriterionObservation,
-  type VerifierRunInput,
-  type VerifierRunOutput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
+import type {
+  WebVerifierPresetConfig,
+  PluginManifest,
+  VerifierCriterionObservation,
+  VerifierRunInput,
+  VerifierRunOutput,
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

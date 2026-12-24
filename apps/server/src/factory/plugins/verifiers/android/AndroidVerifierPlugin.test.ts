@@ -10,22 +10,22 @@ import * as NodePath from "node:path";
 import * as NodeZlib from "node:zlib";
 
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type AndroidVerifierPresetConfig,
-  type CriterionSpec,
-  type IosVerifierPresetConfig,
-  type MobileScreenMarker,
-  type MobileSetupStep,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { CriterionId, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type {
+  AndroidVerifierPresetConfig,
+  IosVerifierPresetConfig,
+  MobileScreenMarker,
+  MobileSetupStep,
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

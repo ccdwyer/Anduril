@@ -1,10 +1,7 @@
-import type {
-  ArtifactId,
-  FactoryMemoryError,
-  ProjectId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryMemoryError } from "@t3tools/contracts/factoryMemory";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

@@ -1,15 +1,16 @@
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryIntentRevision, FactoryStepId } from "@t3tools/contracts/factory";
 import type {
-  CommandId,
   FactoryControlMode,
-  FactoryIntentRevision,
-  FactoryStepId,
   SteeringAuthorId,
-  SteeringBlockedEscalation,
   SteeringBlockedReason,
+  SteeringStopRelease,
+} from "@t3tools/contracts/factorySteering";
+import type {
+  SteeringBlockedEscalation,
   SteeringConfirmation,
   SteeringStopHoldView,
-  SteeringStopRelease,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
 import { part, plural, T, useGT } from "gt-react";
 import { useId, useState } from "react";
 

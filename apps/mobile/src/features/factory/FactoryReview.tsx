@@ -1,13 +1,10 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { useNavigation } from "@react-navigation/native";
-import {
-  CommandId,
-  isPersonLook,
-  parsePersonLook,
-  type FactoryDecisionsDecideInput,
-  type EnvironmentId,
-  type VerificationArtifact,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryDecisionsDecideInput } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { VerificationArtifact } from "@t3tools/contracts/factoryEvidence";
+import { isPersonLook } from "@t3tools/contracts/factoryExecution";
+import { parsePersonLook } from "@t3tools/contracts/factoryIdeation";
 import { memberDisplayName } from "@t3tools/client-runtime/state/factory-collaboration";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {

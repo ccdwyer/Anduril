@@ -1,4 +1,4 @@
-import type { FactoryProjectRole } from "@t3tools/contracts";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import type { ReactNode } from "react";
 
 const AUTHORING_ADMIN_ROLES: ReadonlySet<FactoryProjectRole> = new Set([

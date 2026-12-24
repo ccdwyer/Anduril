@@ -4,7 +4,7 @@ import { factoryUpdateMessage, requiresFactoryUpdate } from "@t3tools/client-run
 import { useEnvironments, usePrimaryEnvironment } from "../state/environments";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { reportClientError } from "~/lib/clientErrorReporting";
-import { type ServerLifecycleWelcomePayload } from "@t3tools/contracts";
+import type { ServerLifecycleWelcomePayload } from "@t3tools/contracts/server";
 import { scopedProjectKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   Outlet,

@@ -1,25 +1,27 @@
 import * as NodeFileSystem from "@effect/platform-node/NodeFileSystem";
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
   CommandId,
-  FACTORY_STEERING_WS_METHODS,
+  MessageId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
-  SteeringAuthorId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  WsRpcGroup,
-  type FactoryControlMode,
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId, type FactoryControlMode } from "@t3tools/contracts/factorySteering";
+import {
+  FACTORY_STEERING_WS_METHODS,
   type SteeringComposerState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteeringRpc";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Scope from "effect/Scope";
 import * as Exit from "effect/Exit";
@@ -31,7 +33,9 @@ import * as Fiber from "effect/Fiber";
 import * as Ref from "effect/Ref";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
-import { RpcMessage, RpcSerialization, RpcServer } from "effect/rpc";
+import * as RpcMessage from "effect/rpc/RpcMessage";
+import * as RpcSerialization from "effect/rpc/RpcSerialization";
+import * as RpcServer from "effect/rpc/RpcServer";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 import * as TestClock from "effect/testing/TestClock";

@@ -1,17 +1,15 @@
 import { approvalProject, hasGateRole } from "../roles/GatePolicy.ts";
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 import {
-  type DecisionRecordView,
-  type FactoryRequestId,
-  FactoryProjectRole,
-  NonNegativeInt,
-  ProjectId,
-  type ScopedDecisionItem,
   SteeringDecide,
   SteeringDecisionCard,
   SteeringDecisionId,
   type SteeringDecisionBinding,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -5,7 +5,10 @@ import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
-import { FactoryTestQuarantineEntry, type FactoryTestQuarantineStatus } from "@t3tools/contracts";
+import {
+  FactoryTestQuarantineEntry,
+  type FactoryTestQuarantineStatus,
+} from "@t3tools/contracts/factoryFleet";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

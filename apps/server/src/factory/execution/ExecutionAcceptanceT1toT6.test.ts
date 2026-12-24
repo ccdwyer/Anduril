@@ -5,18 +5,19 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import { FetchHttpClient, HttpClient } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { parseSetupProposals } from "@t3tools/shared/factoryWorkflowProposals";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  BackupId,
   CommandId,
-  createIntakeWorkflow,
-  Sha256Hex,
-  CriterionId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -25,16 +26,16 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
+} from "@t3tools/contracts/factory";
+import { createIntakeWorkflow } from "@t3tools/contracts/factoryAuthoring";
+import { BackupId } from "@t3tools/contracts/factoryCompliance";
+import { Sha256Hex, CriterionId, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import {
   SteeringAuthorId,
   SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  WorkerId,
-  type CriterionSpec,
   type SteeringDecisionCard,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { assert, it } from "@effect/vitest";
 import * as ConfigProvider from "effect/ConfigProvider";

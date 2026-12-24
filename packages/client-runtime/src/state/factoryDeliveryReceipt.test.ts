@@ -1,9 +1,9 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   FactoryMobileDeliveryError,
   type FactoryMobileDeliveryRecordReceiptInput,
   type FactoryMobileDeliveryStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryMobileDelivery";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";

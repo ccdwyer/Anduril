@@ -3,8 +3,8 @@ import {
   createEnvironmentRpcQueryAtomFamily,
   runAtomCommand,
 } from "@t3tools/client-runtime/state/runtime";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  type EnvironmentId,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
   FACTORY_LIVE_VIEWING_WS_METHODS,
   type FactoryLiveViewingAuthorizeCaptureSourceInput,
@@ -15,8 +15,8 @@ import {
   type FactoryLiveViewingSetProjectEnabledInput,
   type FactoryLiveViewingStartSessionInput,
   type LiveViewingSessionId,
-} from "@t3tools/contracts";
-import type { AtomRegistry } from "effect/reactivity";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type * as AtomRegistry from "effect/reactivity/AtomRegistry";
 
 import { connectionAtomRuntime } from "../../../connection/runtime";
 

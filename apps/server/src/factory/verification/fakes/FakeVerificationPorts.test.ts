@@ -1,13 +1,15 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes SHA-256 fixture digests in unit tests.
 import * as NodeCrypto from "node:crypto";
 
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
 import {
-  ArtifactBinding,
-  ArtifactId,
-  AuthOrchestrationReadScope,
   AuthSessionId,
   CommandId,
-  CriterionId,
+  ProjectId,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -17,23 +19,26 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryTurnEpoch,
-  PreviewCardId,
-  ProjectId,
-  SnapshotId,
+} from "@t3tools/contracts/factory";
+import {
+  ArtifactBinding,
+  ArtifactId,
+  CriterionId,
+  type CriterionSpec,
+} from "@t3tools/contracts/factoryEvidence";
+import { VerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
+import { PreviewCardId, type PreviewCard } from "@t3tools/contracts/factoryPreview";
+import { SnapshotId } from "@t3tools/contracts/factorySnapshots";
+import {
   SteeringAuthorId,
   SteeringDecisionId,
   SteeringEffectKey,
-  ThreadId,
-  TrimmedNonEmptyString,
-  VerifierPresetConfig,
-  type CriterionSpec,
-  type PreviewCard,
   type SteeringDecisionCard,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import { HttpRouter } from "effect/http";
+import * as HttpRouter from "effect/http/HttpRouter";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

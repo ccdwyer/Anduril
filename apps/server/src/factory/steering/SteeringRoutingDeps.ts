@@ -1,4 +1,4 @@
-import type { FactoryAttemptId } from "@t3tools/contracts";
+import type { FactoryAttemptId } from "@t3tools/contracts/factory";
 import type * as Effect from "effect/Effect";
 import type * as FiberSet from "effect/FiberSet";
 import type * as SqlClient from "effect/sql/SqlClient";

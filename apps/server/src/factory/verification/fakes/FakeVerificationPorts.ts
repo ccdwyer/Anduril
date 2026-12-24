@@ -1,38 +1,41 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic in-memory SHA-256 digest for tests.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import {
+  FactoryIntentRevision,
+  type FactoryRequestId,
+  type FactoryRunId,
+} from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
 import {
   ArtifactBinding,
   ArtifactId,
-  DEFAULT_SNAPSHOT_BOUNDS,
   ExceptionWaiverId,
-  FactoryIntentRevision,
-  ProjectId,
-  SnapshotId,
-  SteeringAuthorId,
-  SteeringDecide,
-  TrimmedNonEmptyString,
   VerdictId,
-  type AmbientSnapshot,
   type BlockedCause,
   type CriterionSpec,
-  type DecisionRecordView,
   type ExceptionWaiver,
-  type FactoryRequestId,
-  type FactoryRunId,
-  type PluginManifest,
-  type PluginProjectBinding,
-  type PreviewCard,
-  type PreviewCardId,
-  type SnapshotPauseReason,
-  type SnapshotProjectConfig,
-  type SnapshotRunUsage,
-  type SteeringDecisionCard,
-  type SteeringDecisionId,
   type SuiteAccounting,
   type VerdictRecord,
   type VerificationArtifact,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import type { PluginManifest, PluginProjectBinding } from "@t3tools/contracts/factoryPlugins";
+import type { PreviewCard, PreviewCardId } from "@t3tools/contracts/factoryPreview";
+import {
+  DEFAULT_SNAPSHOT_BOUNDS,
+  SnapshotId,
+  type AmbientSnapshot,
+  type SnapshotPauseReason,
+  type SnapshotProjectConfig,
+  type SnapshotRunUsage,
+} from "@t3tools/contracts/factorySnapshots";
+import {
+  SteeringAuthorId,
+  SteeringDecide,
+  type SteeringDecisionCard,
+  type SteeringDecisionId,
+} from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

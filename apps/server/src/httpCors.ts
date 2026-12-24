@@ -1,5 +1,5 @@
+import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts/environment";
 import { APP_DEV_URL_SCHEME, APP_URL_SCHEME } from "@t3tools/contracts/appIdentity";
-import { ORCHESTRATION_PROTOCOL_HEADER } from "@t3tools/contracts";
 
 export const browserApiCorsAllowedMethods = ["GET", "POST", "OPTIONS"] as const;
 export const browserApiCorsAllowedHeaders = [

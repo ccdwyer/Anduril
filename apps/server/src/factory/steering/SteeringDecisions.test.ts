@@ -1,15 +1,12 @@
 import { assert, it } from "@effect/vitest";
+import { CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
 import {
-  CommandId,
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryStepId,
   SteeringAuthorId,
   SteeringDecisionId,
-  ThreadId,
   type SteeringDecide,
   type SteeringDecisionCard,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

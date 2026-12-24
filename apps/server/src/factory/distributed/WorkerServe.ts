@@ -1,4 +1,6 @@
-import { PortSchema, type ComputerSetupResponse, type WorkerAddress } from "@t3tools/contracts";
+import { PortSchema } from "@t3tools/contracts/baseSchemas";
+import type { ComputerSetupResponse } from "@t3tools/contracts/computerSetup";
+import type { WorkerAddress } from "@t3tools/contracts/factoryFleet";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatHostForUrl, isWildcardHost } from "@t3tools/shared/hostClassification";
 import {

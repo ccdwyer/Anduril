@@ -1,4 +1,4 @@
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { assert, describe, it } from "@effect/vitest";
 

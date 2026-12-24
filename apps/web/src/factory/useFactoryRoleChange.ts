@@ -1,4 +1,5 @@
-import type { EnvironmentId, ProjectId, ProjectPrincipal } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { useEffect, useReducer } from "react";
 
 const rolesKey = (environmentId: EnvironmentId, projectId: ProjectId, actorId: string) =>

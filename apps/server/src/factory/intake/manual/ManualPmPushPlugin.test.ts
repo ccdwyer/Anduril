@@ -1,16 +1,14 @@
 import { assert, describe, it } from "@effect/vitest";
+import { PositiveInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   createIntakeWorkflow,
   FactoryAuthoringError,
-  FactoryRequestId,
-  PositiveInt,
-  SteeringAuthorId,
-  ProjectId,
-  TrimmedNonEmptyString,
   WorkflowDefId,
   WorkflowNodeId,
-  formatIntakeIdempotencyKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { formatIntakeIdempotencyKey } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { runIntakeConformanceChecks } from "@t3tools/factory-intake-sdk";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";

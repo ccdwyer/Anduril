@@ -1,12 +1,11 @@
 import { requiresFactoryUpdate } from "@t3tools/client-runtime/connection";
 import { createEnvironmentRpcQueryAtomFamily } from "@t3tools/client-runtime/state/runtime";
-import {
-  AuthOrchestrationReadScope,
-  type EnvironmentId,
-  FACTORY_ROLES_WS_METHODS as roles,
-} from "@t3tools/contracts";
+import { AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_ROLES_WS_METHODS as roles } from "@t3tools/contracts/factoryRoles";
 import * as Cause from "effect/Cause";
-import { Atom, AsyncResult } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 
 import { connectionAtomRuntime } from "../../connection/runtime";
 import { environmentPresentations } from "../../state/presentation";

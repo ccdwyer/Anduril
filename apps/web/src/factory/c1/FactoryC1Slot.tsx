@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 
 import { useFactoryRequestActivity } from "../activity/FactoryActivityPanel";
 import { FactoryC1Panels } from "../fleet/FactoryC1Panels";

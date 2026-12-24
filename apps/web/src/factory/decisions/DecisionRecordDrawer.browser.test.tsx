@@ -1,14 +1,8 @@
 import "../../index.css";
-import {
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryStepId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  type DecisionRecordView,
-} from "@t3tools/contracts";
+import { ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { type ComponentProps, createRef } from "react";
 import { userEvent } from "vite-plus/test/browser";

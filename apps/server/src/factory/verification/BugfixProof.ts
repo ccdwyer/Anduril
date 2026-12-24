@@ -10,9 +10,9 @@ import * as NodeUtil from "node:util";
 import {
   type FactoryBugfixProofUnprovenReason,
   FactoryBugfixProofView,
-  type FactoryBugTicketReason,
-  PresetTestCommand,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import type { FactoryBugTicketReason } from "@t3tools/contracts/factoryIntake";
+import { PresetTestCommand } from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";

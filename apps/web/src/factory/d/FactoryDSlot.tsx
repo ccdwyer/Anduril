@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryProjectRole, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
 
 import { isWorkflowAuthoringAdmin } from "../authoring/AdminRouteGuard";
 import { FactoryDPanels } from "../authoring/FactoryDPanels";

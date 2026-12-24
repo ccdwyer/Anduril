@@ -4,7 +4,8 @@ import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";
 
-import { BackupId, type CoordinatorRecoveryMode, FactoryRequestId } from "@t3tools/contracts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { BackupId, type CoordinatorRecoveryMode } from "@t3tools/contracts/factoryCompliance";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

@@ -1,10 +1,6 @@
-import {
-  EnvironmentId,
-  ProjectId,
-  SteeringAuthorId,
-  type FactoryProjectRole,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryProjectRole, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

@@ -1,21 +1,21 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for rollout IDs and audit payloads.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import {
   CanaryRolloutId,
   type CanaryRolloutState,
   type CanaryRolloutStatus,
   FactoryImprovementError,
   type ImprovementProposal,
-  ManagedPromptTemplateId,
-  ProjectId,
   ProposalId,
   type ProposalTargetKind,
   RollbackPointer,
-  type Sha256Hex,
-  SteeringAuthorId,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import { ManagedPromptTemplateId } from "@t3tools/contracts/factoryPromptTemplates";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

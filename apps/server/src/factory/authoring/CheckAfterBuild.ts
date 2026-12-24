@@ -1,14 +1,16 @@
 import { REVIEW_NODE_ID, REVIEW_EDIT_WARNING } from "@t3tools/shared/factoryWorkflowProposals";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
-  type FactoryFleetCheckAfterBuild,
-  type FactoryFleetRegisterCheckResult,
-  type ProjectId,
   TrustedActionId,
   type TrustedActionRef,
   type WorkflowDefinitionV1,
   WorkflowDraftId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type {
+  FactoryFleetCheckAfterBuild,
+  FactoryFleetRegisterCheckResult,
+} from "@t3tools/contracts/factoryFleet";
 import * as Effect from "effect/Effect";
 
 import { type DRpcGateway, type DRpcSession } from "./AuthoringGateways.ts";

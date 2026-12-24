@@ -4,23 +4,25 @@
  * through the same RPC gateways. Advertised only while Factory is on. Only a session the CLI
  * issued on this machine may call it: an agent turn must not change the checks that judge it.
  */
+import { ProjectId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   createIntakeWorkflow,
-  FACTORY_REPOSITORY_PLUGIN,
   type FactoryAuthoringError,
+} from "@t3tools/contracts/factoryAuthoring";
+import {
+  FACTORY_REPOSITORY_PLUGIN,
   type FactoryPluginError,
+  VerifierPlatform,
+} from "@t3tools/contracts/factoryPlugins";
+import {
   FactorySetupAction,
   FactorySetupGrantRequest,
   type FactorySetupGrantScope,
   FactorySetupGrantUse,
   FactorySetupState,
-  OrchestratorMcpFailure,
-  ProjectId,
-  SteeringAuthorId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  VerifierPlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySetup";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
 import {
   intakeStarterDraftId,
   prepareIntakeStarter,
@@ -29,7 +31,8 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { Tool, Toolkit } from "effect/ai";
+import * as Tool from "effect/ai/Tool";
+import * as Toolkit from "effect/ai/Toolkit";
 
 import { MCP_CLIENT_SUBJECT } from "../../auth/EnvironmentAuth.ts";
 import * as McpInvocationContext from "../../mcp/McpInvocationContext.ts";

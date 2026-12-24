@@ -1,14 +1,13 @@
 import "~/index.css";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  EnvironmentId,
   FactoryExecutionError,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
   type FactoryExecutionGetRunTraceResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, it, expect, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

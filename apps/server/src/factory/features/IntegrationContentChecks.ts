@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Matches repository paths against preset globs.
 import * as NodePath from "node:path";
 
-import type { IntegrationContentCheck } from "@t3tools/contracts";
+import type { IntegrationContentCheck } from "@t3tools/contracts/factoryPlugins";
 
 /** One thing a content check found wrong in one file. `key` stays the same when only lines move. */
 export interface ContentProblem {

@@ -1,10 +1,8 @@
 import { oneStepCriterion, visibleQuestion } from "@t3tools/client-runtime/state/factory-ideation";
-import {
-  FactoryIntakeError,
-  type FactoryIdeationSessionView,
-  type FactoryRequestId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryIdeationSessionView } from "@t3tools/contracts/factoryIdeation";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
 import * as Schema from "effect/Schema";
 import { msg } from "gt-i18n";
 

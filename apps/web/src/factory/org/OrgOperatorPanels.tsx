@@ -1,15 +1,14 @@
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
-  EnvironmentId,
   FactoryOrgRevokeCredentialInput,
   FactoryOrgRotateCredentialInput,
   FactoryOrgSetBudgetCapInput,
   FactoryOrgSetProjectPolicyInput,
-  FactoryProjectRole,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryOrg";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 

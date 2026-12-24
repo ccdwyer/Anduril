@@ -1,12 +1,11 @@
 import {
   PilotConnectorConfig,
-  type CriterionSpec,
   type PilotConnectorRunRequest,
   type PilotConnectorRunResult,
   type PilotConnectorStatus,
-  PreviewCard,
-  RunAcceptance,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryConnector";
+import { type CriterionSpec, RunAcceptance } from "@t3tools/contracts/factoryEvidence";
+import { PreviewCard } from "@t3tools/contracts/factoryPreview";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

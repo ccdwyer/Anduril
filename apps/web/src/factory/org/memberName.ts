@@ -1,8 +1,5 @@
-import type {
-  FactoryNeedsYouRole,
-  FactoryProjectRole,
-  ProjectMemberEntry,
-} from "@t3tools/contracts";
+import type { FactoryNeedsYouRole } from "@t3tools/contracts/factoryInbox";
+import type { FactoryProjectRole, ProjectMemberEntry } from "@t3tools/contracts/factoryRoles";
 import type { useGT } from "gt-react";
 
 interface Member {

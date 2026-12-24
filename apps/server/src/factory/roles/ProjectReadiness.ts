@@ -4,17 +4,17 @@ import { reviewerConfig } from "../execution/MemberProviders.ts";
 import type { ServerSettingsService } from "../../serverSettings.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodePath from "@effect/platform-node/NodePath";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
 import {
   type FactoryProducts,
   PLAIN_SITE,
   PROJECT_CHECKS,
-  type ProjectId,
-  type ProviderInstanceId,
-  type ServerProvider,
-  type SteeringAuthorId,
   WebVerifierPresetConfig,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";

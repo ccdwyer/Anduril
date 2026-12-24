@@ -1,13 +1,13 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import type {
   FactoryProjectRole,
-  FactoryRequestId,
   ProjectAccessAction,
   ProjectAccessCheck,
-  ProjectId,
   ProjectMemberEntry,
   ProjectPrincipal,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

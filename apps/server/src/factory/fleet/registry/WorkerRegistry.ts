@@ -5,9 +5,8 @@ import * as NodeFS from "node:fs";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Resolves signing key path under stateDir.
 import * as NodePath from "node:path";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ProjectId,
-  TrimmedNonEmptyString,
   WorkerCapability,
   WorkerCredentialId,
   WorkerId,
@@ -15,7 +14,7 @@ import {
   type WorkerIsolationMode,
   type WorkerOs,
   type WorkerStatus,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

@@ -1,4 +1,4 @@
-import { ProjectAccessAction } from "@t3tools/contracts";
+import { ProjectAccessAction } from "@t3tools/contracts/factoryRoles";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Migrator from "effect/sql/Migrator";

@@ -1,9 +1,6 @@
-import type {
-  BudgetBreachReason,
-  BudgetCapSpec,
-  FactoryRequestId,
-  ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { BudgetBreachReason, BudgetCapSpec } from "@t3tools/contracts/factoryOrg";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 

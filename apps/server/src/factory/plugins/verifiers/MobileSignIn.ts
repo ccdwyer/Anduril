@@ -4,7 +4,7 @@ import type {
   MobileElementSelector,
   MobileScreenMarker,
   MobileSignIn,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 
 import { showsMarker, topTexts } from "./VerifierAssertions.ts";

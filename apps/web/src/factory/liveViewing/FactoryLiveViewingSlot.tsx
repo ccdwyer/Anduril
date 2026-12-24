@@ -1,12 +1,9 @@
-import type {
-  EnvironmentId,
-  FactoryProjectRole,
-  FactoryRequestId,
-  FactoryExecutionGetCorrelationResult,
-  LiveViewingSessionId,
-  ProjectId,
-} from "@t3tools/contracts";
-import { FactoryRunId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryExecutionGetCorrelationResult } from "@t3tools/contracts/factoryExecution";
+import type { LiveViewingSessionId } from "@t3tools/contracts/factoryLiveViewing";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import { useEnvironmentQuery } from "../../state/query";
 import { factoryExecutionEnvironment } from "../execution/executionRpc";
 import { useGT } from "gt-react";

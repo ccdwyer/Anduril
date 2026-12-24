@@ -2,19 +2,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@t3tools/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
-import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
-import {
-  CommandId,
-  ThreadId,
-  EnvironmentId,
-  ProjectId,
-  ProjectMutationError,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerProvider,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, CommandId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -27,6 +17,10 @@ import { primaryServerKeybindingsAtom } from "../state/server";
 import { filesystemEnvironment } from "../state/filesystem";
 import { projectEnvironment } from "../state/projects";
 import { sourceControlEnvironment } from "../state/sourceControl";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import { openThreadWorkspaceDialog } from "../state/threadWorkspace";
+import { ProjectMutationError } from "@t3tools/contracts/project";
+import * as Cause from "effect/Cause";
 
 const createdProject = {
   _tag: "Success",

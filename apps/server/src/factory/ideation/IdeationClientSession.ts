@@ -1,4 +1,5 @@
-import { FactoryRequestId, type SteeringAuthorId } from "@t3tools/contracts";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 

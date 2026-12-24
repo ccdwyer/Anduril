@@ -1,5 +1,7 @@
-import { DesktopShellEnvironmentSnapshot, ShellEnvironmentPatch } from "@t3tools/contracts";
-import { appEnvName } from "@t3tools/contracts/appIdentity";
+import {
+  DesktopShellEnvironmentSnapshot,
+  ShellEnvironmentPatch,
+} from "@t3tools/contracts/resourceTelemetry";
 import {
   applyShellEnvironment,
   buildEnvironmentCaptureCommand,
@@ -31,6 +33,7 @@ import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
+import { appEnvName } from "@t3tools/contracts/appIdentity";
 
 type EnvironmentPatch = Record<string, string>;
 

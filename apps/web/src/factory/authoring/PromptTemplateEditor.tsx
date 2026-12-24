@@ -1,10 +1,9 @@
-import {
-  TrimmedNonEmptyString,
-  type FactoryTemplatesCreateVersionInput,
-  type ManagedPromptTemplateId,
-  type ProjectId,
-  type PromptTemplateVersionRecord,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryTemplatesCreateVersionInput,
+  ManagedPromptTemplateId,
+  PromptTemplateVersionRecord,
+} from "@t3tools/contracts/factoryPromptTemplates";
 import { useGT } from "gt-react";
 import { useId, useRef, useState } from "react";
 import { Button } from "~/components/ui/button";

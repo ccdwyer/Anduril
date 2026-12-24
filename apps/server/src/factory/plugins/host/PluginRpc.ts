@@ -6,12 +6,16 @@ import * as NodeCrypto from "node:crypto";
 import { mobileChecksEnabled } from "../../intake/manual/MobileVerifierReadiness.ts";
 import { phoneSetupSuggestions } from "../verifiers/PhoneSetup.ts";
 import {
-  PROJECT_CHECKS,
-  projectScripts,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   AuthSourceControlWriteScope,
+} from "@t3tools/contracts/auth";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import {
+  PROJECT_CHECKS,
+  projectScripts,
   FACTORY_BUILDER_MODEL_PLUGIN,
   FACTORY_PRODUCTS_PLUGIN,
   FactoryBuilderModelConfig,
@@ -33,10 +37,8 @@ import {
   type FactoryPluginsSetEnabledInput,
   type FactoryPluginsSetEnabledResult,
   type PluginProjectBinding,
-  type ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

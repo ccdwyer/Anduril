@@ -2,7 +2,7 @@ import type {
   WorkflowDraftConflict,
   WorkflowStructuralDiffEntry,
   WorkflowStructuralDiffKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
 import { useState } from "react";
 import { Button } from "../../components/ui/button";
 import { useGT } from "gt-react";

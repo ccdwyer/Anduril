@@ -1,9 +1,9 @@
 import { Persistence } from "@t3tools/client-runtime/platform";
-import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts";
+import type { AuthSessionId, EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import * as Context from "effect/Context";
 import * as Exit from "effect/Exit";
 import * as Effect from "effect/Effect";
-import { AtomRegistry } from "effect/reactivity";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { useEffect } from "react";
 
 import { connectionAtomRuntime } from "../../connection/runtime";

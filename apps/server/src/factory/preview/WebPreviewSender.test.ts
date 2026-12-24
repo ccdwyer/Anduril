@@ -1,5 +1,6 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryRequestId, FactoryStepId, SteeringEffectKey } from "@t3tools/contracts";
+import { FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import { SteeringEffectKey } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 

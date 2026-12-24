@@ -1,19 +1,18 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic SHA-256 fixture lock hashes in tests.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
-  FactoryCheckpointId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  SlotId,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryCheckpointId } from "@t3tools/contracts/factoryCheckpoints";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
 import { assert, describe, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

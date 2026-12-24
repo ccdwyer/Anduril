@@ -20,21 +20,21 @@ import { buildsDecision, REVIEW_SWITCH_UNREADABLE } from "./BuildsSwitch.ts";
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic dispatch and settlement keys.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryAttemptId,
-  FactoryAuthoringError,
   FactoryEmitterEpoch,
   FactoryEmitterId,
-  FactoryExecutionSettleDetail,
-  FactoryIntakeError,
-  FactoryModelPrice,
   FactoryRequestId,
   FactoryStepId,
-  ProjectId,
-  ProviderOptionSelections,
-  SlotId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
+import { FactoryExecutionSettleDetail } from "@t3tools/contracts/factoryExecution";
+import { SlotId } from "@t3tools/contracts/factoryFleet";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
+import { FactoryModelPrice } from "@t3tools/contracts/factoryPlugins";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { ProviderOptionSelections } from "@t3tools/contracts/model";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";

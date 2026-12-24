@@ -1,9 +1,6 @@
-import {
-  FactoryOrgError,
-  type ProjectAccessAction,
-  ProjectId,
-  type ProjectPrincipal,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryOrgError } from "@t3tools/contracts/factoryOrg";
+import type { ProjectAccessAction, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

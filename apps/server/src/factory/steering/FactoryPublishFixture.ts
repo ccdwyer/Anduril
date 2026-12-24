@@ -12,11 +12,13 @@ import {
   FactoryRequestId,
   FactoryStepId,
   FactoryTurnEpoch,
+} from "@t3tools/contracts/factory";
+import {
   SteeringEffectKey,
   type SteeringEffectRefusal,
   type SteeringEffectState,
   type SteeringUnboundCause,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySteering";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
@@ -33,7 +35,9 @@ import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
-import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as HttpClient from "effect/http/HttpClient";
+import * as HttpClientRequest from "effect/http/HttpClientRequest";
 
 import * as ServerConfig from "../../config.ts";
 import * as OutboundDispatcher from "./OutboundDispatcher.ts";

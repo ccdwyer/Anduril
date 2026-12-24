@@ -1,5 +1,6 @@
 import "../../index.css";
-import { EnvironmentId, FactoryRolesError, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRolesError } from "@t3tools/contracts/factoryRoles";
 import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 import { act, fakeTimers, render } from "../../../test/render";

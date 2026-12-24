@@ -1,7 +1,8 @@
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
 import {
   type CaptureSourceId,
   FactoryLiveViewingError,
-  type FactoryRunId,
   type LiveViewingFailureEventKind,
   type LiveViewingFrameMeta,
   type LiveViewingNetworkPath,
@@ -9,10 +10,8 @@ import {
   type LiveViewingSessionView,
   type LiveViewingStreamState,
   type MediaGrantId,
-  type ProjectId,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 
 import { DEFAULT_STATIC_FRAME_THRESHOLD } from "../ports/LiveViewingStreamPort.ts";
 

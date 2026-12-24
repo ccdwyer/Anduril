@@ -1,5 +1,5 @@
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  FLEET_CHECK_IN_TIMEOUT_MS,
   FactoryEmitterEpoch,
   FactoryEmitterId,
   FactoryEventId,
@@ -7,19 +7,20 @@ import {
   FactoryRunId,
   FactoryStepId,
   FactoryWaitId,
-  ProjectId,
-  TrimmedNonEmptyString,
+  type FactoryEventInput,
+} from "@t3tools/contracts/factory";
+import {
+  FLEET_CHECK_IN_TIMEOUT_MS,
   WorkerCapability,
   WorkerId,
   WorkerOs,
   type AffinityReassignmentReason,
-  type FactoryEventInput,
   type RequestPlacementView,
   type SchedulerQueueState,
   type SlotPoolKind,
   type WorkerDescriptor,
   type WorkerIsolationMode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import { FACTORY_COORDINATOR_EMITTER_PREFIX } from "@t3tools/shared/factoryActivity";
 import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -28,7 +29,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { Fragment } from "effect/sql/Statement";
+import type * as Statement from "effect/sql/Statement";
 
 import * as FactoryCoordinator from "../../FactoryCoordinator.ts";
 import {
@@ -401,7 +402,7 @@ const cancelWait = Effect.fn("FleetScheduler.cancelWait")(function* (
 const pruneQueue = Effect.fn("FleetScheduler.pruneQueue")(function* (
   sql: SqlClient.SqlClient,
   emit: ReturnType<typeof coordinatorEmitter>,
-  stale: Fragment,
+  stale: Statement.Fragment,
   atMs: number,
 ) {
   const rows = yield* sql<PrunedWait>`

@@ -8,20 +8,17 @@ import {
 } from "@t3tools/client-runtime/connection";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
-import {
-  EnvironmentId,
-  FACTORY_INBOX_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  SteeringAuthorId,
-  ThreadId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { EnvironmentId, ThreadId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_INBOX_WS_METHODS } from "@t3tools/contracts/factoryInbox";
+import { FACTORY_INTAKE_WS_METHODS } from "@t3tools/contracts/factoryIntake";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { Atom, AtomRegistry } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import { vi } from "vite-plus/test";
 import { expect, it } from "@effect/vitest";
 import * as Layer from "effect/Layer";

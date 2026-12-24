@@ -1,15 +1,12 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { CommandId, EnvironmentId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  EnvironmentId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-  SteeringAuthorId,
-  type SteeringSend,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { SteeringAuthorId, type SteeringSend } from "@t3tools/contracts/factorySteering";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

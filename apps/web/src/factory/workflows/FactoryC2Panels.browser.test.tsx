@@ -1,8 +1,10 @@
 import "../../index.css";
 import { recordServerClock } from "@t3tools/client-runtime/clock";
-import { EnvironmentId, FactoryIntakeError, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
 import * as Cause from "effect/Cause";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { userEvent } from "vite-plus/test/browser";

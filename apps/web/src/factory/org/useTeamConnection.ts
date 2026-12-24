@@ -1,10 +1,7 @@
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as Schema from "effect/Schema";
-import {
-  AuthAccessWriteScope,
-  AuthEnvironmentMaintainScope,
-  type EnvironmentId,
-} from "@t3tools/contracts";
+import { AuthAccessWriteScope, AuthEnvironmentMaintainScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { managedCapabilityDenial } from "@t3tools/client-runtime/contract-labels";
 import { useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";

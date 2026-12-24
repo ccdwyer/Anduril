@@ -2,15 +2,11 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
+import { CommandId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import {
-  CommandId,
-  MessageId,
-  ProjectId,
   type OrchestrationV2Run,
   RUN_STOPPED_BY_USER_REASON,
-  RunId,
-  ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 
 import {
   SUBAGENT_RESULT_TURN_ITEM_TYPES,

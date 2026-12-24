@@ -1,15 +1,14 @@
 import { assert, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpFailure } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { Project } from "@t3tools/contracts/project";
 import {
   defaultInstanceIdForDriver,
-  DEFAULT_SERVER_SETTINGS,
-  EnvironmentId,
-  OrchestratorMcpFailure,
-  type PeerLinkSummary,
-  type Project,
-  ProjectId,
   ProviderDriverKind,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/providerInstance";
+import type { ServerProvider } from "@t3tools/contracts/server";
+import { DEFAULT_SERVER_SETTINGS } from "@t3tools/contracts/settings";
 import { createModelCapabilities } from "@t3tools/shared/model";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

@@ -1,4 +1,4 @@
-import { CriterionId } from "@t3tools/contracts";
+import { CriterionId } from "@t3tools/contracts/factoryEvidence";
 
 import type { RenderVerifierVariables } from "../b2Templates.ts";
 import type { VerifierTemplateResponse } from "../verifier.v1.ts";

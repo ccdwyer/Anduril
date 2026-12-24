@@ -1,12 +1,13 @@
 import {
-  projectScripts,
-  projectCommand,
-  FactorySetupGrantScope,
-  FactorySetupState,
   FactoryVerifyHeadPlatform,
   FactoryVerifyHeadRun,
+} from "@t3tools/contracts/factoryExecution";
+import {
+  projectScripts,
+  projectCommand,
   VerifierPlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
+import { FactorySetupGrantScope, FactorySetupState } from "@t3tools/contracts/factorySetup";
 import { APP_CLI_NAME, appUserDocUrl } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Config from "effect/Config";
@@ -21,7 +22,8 @@ import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Stdio from "effect/Stdio";
 import * as Stream from "effect/Stream";
-import { Command, Flag } from "effect/cli";
+import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import { generateSetupGrantKeys, signSetupGrantUse } from "../factory/setup/setupGrantProof.ts";
 import { agentShellMarker } from "./agentShell.ts";

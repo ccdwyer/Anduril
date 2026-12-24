@@ -1,11 +1,8 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Stable digests for fake trial records.
 import * as NodeCrypto from "node:crypto";
 
-import {
-  type ImprovementProposal,
-  type ProposalId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { ImprovementProposal, ProposalId } from "@t3tools/contracts/factoryImprovement";
 import * as Effect from "effect/Effect";
 
 import type { MatchedCaseEvaluatorFn, MatchedCaseOutcome } from "../evaluation/OfflineEvaluator.ts";

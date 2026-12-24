@@ -1,5 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import { type FactoryControlMode, SteeringAuthorId, SteeringEffectKey } from "@t3tools/contracts";
+import {
+  type FactoryControlMode,
+  SteeringAuthorId,
+  SteeringEffectKey,
+} from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";

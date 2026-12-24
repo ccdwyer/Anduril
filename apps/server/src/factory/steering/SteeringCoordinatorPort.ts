@@ -1,5 +1,5 @@
+import type { CommandId } from "@t3tools/contracts/baseSchemas";
 import type {
-  CommandId,
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -8,9 +8,8 @@ import type {
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryStepId,
-  SteeringAuthorId,
-  SteeringEventPayload,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import type { SteeringAuthorId, SteeringEventPayload } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

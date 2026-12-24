@@ -1,27 +1,22 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic ideation session/artifact identifiers and hashes.
 import * as NodeCrypto from "node:crypto";
 
+import { CommandId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import { CriterionId, Sha256Hex, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
 import {
-  CommandId,
-  CriterionId,
   decodeVisibleAnswer,
   matchesWebSteps,
   parsePersonLook,
   encodeVisibleAnswer,
   FactoryFeatureTickets,
   featureCheckPlan,
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryStepId,
-  Sha256Hex,
-  TrimmedNonEmptyString,
-  type CriterionSpec,
   type FactoryVisibleCheck,
   visibleCriterion,
   projectCriterionQuestion,
   projectCriterionStep,
   projectCriterion,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIdeation";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

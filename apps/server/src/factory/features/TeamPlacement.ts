@@ -1,4 +1,4 @@
-import type { FactoryTeamCommand } from "@t3tools/contracts";
+import type { FactoryTeamCommand } from "@t3tools/contracts/factoryTeamRequests";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import type { ComputerCheckout } from "./TeamComputers.ts";
 import type { TeamBinding } from "./TeamStore.ts";

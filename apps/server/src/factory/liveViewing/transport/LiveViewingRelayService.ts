@@ -4,6 +4,7 @@ import * as NodeHttp from "node:http";
 import * as NodeHttps from "node:https";
 import * as NodePerfHooks from "node:perf_hooks";
 
+import { NonNegativeInt, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   CaptureSourceId,
   FactoryLiveViewingError,
@@ -13,9 +14,7 @@ import {
   type LiveViewingNetworkPath,
   type LiveViewingPathMeasurement,
   LiveViewingSessionId,
-  NonNegativeInt,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
 import * as Clock from "effect/Clock";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

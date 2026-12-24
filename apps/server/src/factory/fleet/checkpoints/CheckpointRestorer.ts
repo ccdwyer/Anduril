@@ -2,14 +2,15 @@ import { toolLookup, resolveGit, gitEnvironment } from "../../verification/Trust
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content & lockfile hashing plus temp patch UUIDs.
 import * as NodeCrypto from "node:crypto";
 
-import type { CheckpointManifest } from "@t3tools/contracts";
+import type { CheckpointManifest } from "@t3tools/contracts/factoryCheckpoints";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
-import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { CheckpointPortError } from "./CheckpointPort.ts";
 import * as CheckpointSecretScanner from "./CheckpointSecretScanner.ts";

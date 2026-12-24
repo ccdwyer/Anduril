@@ -2,25 +2,24 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { CommandId, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  type ArtifactId,
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  CommandId,
-  CriterionId,
   FactoryAttemptId,
-  type FactoryEvidenceOpenWaiverDecisionInput,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  lookSentence,
-  ProjectId,
-  SteeringAuthorId,
-  SteeringCommandId,
+} from "@t3tools/contracts/factory";
+import {
+  type ArtifactId,
+  CriterionId,
+  type FactoryEvidenceOpenWaiverDecisionInput,
   waiverDecisionId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryEvidence";
+import { lookSentence } from "@t3tools/contracts/factoryIdeation";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

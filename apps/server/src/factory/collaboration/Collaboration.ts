@@ -1,17 +1,15 @@
-import {
-  CollaborationSnapshot,
-  ProjectId,
-  FactoryRequestId,
-  QueuedBuildChange,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { CollaborationSnapshot, QueuedBuildChange } from "@t3tools/contracts/factoryCollaboration";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { type HttpServerRequest, HttpServerResponse } from "effect/http";
+import type * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { sha256Hex } from "../authoring/registry/CanonicalSerializer.ts";
 import { ProjectRolePort, type ProjectRoleSession } from "../roles/ProjectRolePort.ts";
 import { AuditLogPort } from "../ops/audit/AuditLogPort.ts";

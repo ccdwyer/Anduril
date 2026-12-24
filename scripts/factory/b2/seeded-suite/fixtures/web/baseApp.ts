@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Computes deterministic fixture buildId digests for reset verification.
 import * as NodeCrypto from "node:crypto";
 
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 
 import type { FixtureAppProbeSnapshot } from "../../schema.ts";
 

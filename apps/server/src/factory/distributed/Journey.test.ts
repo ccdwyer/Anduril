@@ -7,18 +7,21 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeUtil from "node:util";
 
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import { afterEach, expect, it, vi, beforeEach } from "@effect/vitest";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  FactoryRunId,
-  ProjectId,
-  Sha256Hex,
   TrustedActionId,
-  WorkerId,
   WorkflowDefId,
   WorkflowNodeId,
   type WorkflowTrustedActionNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
@@ -26,7 +29,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http";
 
 import { layerFactoryDistributedWorkerRoutes } from "../../http.ts";
 import { runAuthoringMigrations } from "../authoring/registry/AuthoringMigrations.ts";

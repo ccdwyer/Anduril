@@ -1,7 +1,9 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Uses node:crypto for deterministic wakeup claimer identifiers.
 import * as NodeCrypto from "node:crypto";
 
-import { FactoryIntakeError, FactoryRunId, ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import { FactoryIntakeError } from "@t3tools/contracts/factoryIntake";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
@@ -11,7 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isSqlError } from "effect/sql/SqlError";
+import * as SqlError from "effect/sql/SqlError";
 
 import {
   WorkflowInterpreterPort,
@@ -370,7 +372,7 @@ const make = Effect.fn("DurableApprovalResumeService.make")(function* (
                 error.checkpointRunId === wakeup.interpretedRunId,
               held:
                 busy ||
-                (settlingTerminal && (isSqlError(error) || error?.reason === "store")) ||
+                (settlingTerminal && (SqlError.isSqlError(error) || error?.reason === "store")) ||
                 verifierHold ||
                 dispatchHold === "budget_cap_reached" ||
                 dispatchHold === "frozen" ||

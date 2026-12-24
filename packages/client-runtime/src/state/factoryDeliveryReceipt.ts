@@ -1,10 +1,10 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
-  EnvironmentId,
   FactoryMobileDeliveryError,
   type FactoryMobileDeliveryRecordReceiptInput,
   type FactoryMobileDeliveryStatus,
   type FactoryMobilePlatform,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryMobileDelivery";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 

@@ -1,4 +1,8 @@
-import { FACTORY_PRODUCTS_PLUGIN, FactoryProducts, type PluginManifest } from "@t3tools/contracts";
+import {
+  FACTORY_PRODUCTS_PLUGIN,
+  FactoryProducts,
+  type PluginManifest,
+} from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
 import type * as Path from "effect/Path";

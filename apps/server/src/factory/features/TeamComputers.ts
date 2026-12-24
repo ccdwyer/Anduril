@@ -1,13 +1,9 @@
-import {
-  type EnvironmentId,
-  isProviderAvailable,
-  OrchestratorMcpCapabilitiesResult,
-  type PeerLinkSummary,
-  type Project,
-  type ProjectId,
-  resolveReportedProviderEnabled,
-  type RuntimeMode,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { OrchestratorMcpCapabilitiesResult } from "@t3tools/contracts/orchestratorMcp";
+import type { PeerLinkSummary } from "@t3tools/contracts/peerLink";
+import type { RuntimeMode } from "@t3tools/contracts/providerPolicy";
+import { isProviderAvailable } from "@t3tools/contracts/server";
+import { resolveReportedProviderEnabled } from "@t3tools/contracts/settings";
 import { workspaceRelativeFilePath } from "@t3tools/shared/path";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
@@ -17,7 +13,7 @@ import * as Option from "effect/Option";
 
 import { ServerEnvironment } from "../../environment/ServerEnvironment.ts";
 import { withWorkspaceModels } from "../../mcp/OrchestratorMcpService.ts";
-import { ProjectToolkit } from "../../mcp/toolkits/project/tools.ts";
+import { ProjectToolkit, type ProjectListRow } from "../../mcp/toolkits/project/tools.ts";
 import { PeerLinks } from "../../peer/PeerLinks.ts";
 import { PeerMcpClient } from "../../peer/PeerMcpClient.ts";
 import { checkProjectReady } from "../../project/ComputerSetup.ts";
@@ -65,7 +61,7 @@ const modeFor = (ceiling: RuntimeMode, supported: readonly RuntimeMode[] | undef
     : undefined;
 };
 
-function repositoryOf(project: Project) {
+function repositoryOf(project: ProjectListRow) {
   const identity = project.repositoryIdentity;
   if (!identity) return null;
   if (!identity.rootPath) return identity.canonicalKey;
@@ -77,7 +73,7 @@ function repositoryOf(project: Project) {
 function target(
   environmentId: EnvironmentId,
   computer: string,
-  project: Project,
+  project: ProjectListRow,
   selected: TeamAgent | undefined,
   preferred = project.defaultModelSelection,
 ) {
@@ -99,17 +95,17 @@ function target(
   return { checkout, mode: selected?.runtimeMode };
 }
 
-const validProject = (project: Project) =>
+const validProject = (project: ProjectListRow) =>
   !project.deletedAt &&
   !project.archivedAt &&
   !isProjectPath(project.id) &&
   !project.id.startsWith("\\");
 
 export const teamAgentsFor = Effect.fn("TeamComputers.teamAgentsFor")(function* <R>(
-  projects: readonly Project[],
+  projects: readonly ProjectListRow[],
   providers: TeamProviders,
   settings: TeamSettings,
-  check: (project: Project) => Effect.Effect<boolean, never, R>,
+  check: (project: ProjectListRow) => Effect.Effect<boolean, never, R>,
   ceiling?: RuntimeMode,
 ) {
   const active = projects.filter(validProject);
@@ -218,7 +214,7 @@ export function createTeamComputers({
   identities: RepositoryIdentityResolver["Service"];
   providers: TeamProviders;
   settings: TeamSettings;
-  check: (project: Project) => Effect.Effect<boolean>;
+  check: (project: ProjectListRow) => Effect.Effect<boolean>;
   agents: WorkflowAgents["Service"];
 }) {
   const local = Effect.fn("TeamComputers.local")(
@@ -269,7 +265,10 @@ export function createTeamComputers({
           Effect.orElseSucceed(() => undefined),
         );
       const list = Effect.gen(function* () {
-        const rows = new Map<ProjectId, { project: Project; agent: TeamAgent | undefined }>();
+        const rows = new Map<
+          ProjectId,
+          { project: ProjectListRow; agent: TeamAgent | undefined }
+        >();
         let cursor: number | null = 0;
         while (cursor !== null) {
           const page: typeof ProjectToolkit.tools.t3_project_list.successSchema.Type =

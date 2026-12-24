@@ -1,14 +1,13 @@
 import { RegistryContext } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { WorkerOs } from "@t3tools/contracts/factoryFleet";
 import type {
   CompatibilityMatrixRow,
   CompatibilityMatrixStatus,
-  EnvironmentId,
   InterruptionCapability,
   NativeSteeringCapability,
-  ProjectId,
   ProviderFamily,
-  WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryProviders";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 

@@ -1,10 +1,10 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  AttributableRunOutcome,
   FactoryImprovementError,
   FailureClusterId,
   FailureClusterView,
-  ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryImprovement";
+import type { AttributableRunOutcome } from "@t3tools/contracts/factoryOrg";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 

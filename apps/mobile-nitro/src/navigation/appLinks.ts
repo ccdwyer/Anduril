@@ -1,8 +1,8 @@
 import { promptLinkSearchFromQuery } from "../features/prompt-links/prompt-link-model.ts";
-import type { SourceControlProviderKind } from "@t3tools/contracts";
+import type { SourceControlProviderKind } from "@t3tools/contracts/sourceControl";
 
 import type { ServerSettingsPage, SettingsRoutes } from "../routes.ts";
-import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts";
+import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts/factoryMobileDelivery";
 
 import { HOSTED_APP_URL } from "../cloud/config.ts";
 import { validFactoryId } from "./factoryLinks.ts";
@@ -105,6 +105,11 @@ export type SettingsLinkScreen =
   | { readonly name: "Settings" }
   | { readonly name: "Environments" }
   | { readonly name: "Environment"; readonly environmentId: string }
+  | {
+      readonly name: "AccessClient";
+      readonly clientKey: string;
+      readonly everywhere?: boolean;
+    }
   | { readonly name: "AddEnvironment"; readonly pairingUrl?: string }
   | { readonly name: "ServerSettings"; readonly page: ServerSettingsPage }
   | { readonly name: "ScheduledTaskNew"; readonly environmentId?: string }
@@ -117,14 +122,40 @@ export type SettingsLinkScreen =
       readonly name: Exclude<
         keyof SettingsRoutes,
         | "Environment"
+        | "AccessPermissions"
+        | "AccessClient"
+        | "PairingLink"
         | "AddEnvironment"
         | "ServerSettings"
+        | "ProviderEnvironments"
+        | "Provider"
+        | "ProviderModels"
+        | "CustomModel"
+        | "CustomModelOption"
+        | "CustomModelChoice"
+        | "CustomModelCopy"
+        | "ProviderSecret"
+        | "ProviderSessions"
+        | "ProviderVariable"
+        | "UsageSource"
+        | "AddUsageSource"
+        | "TextGenerator"
+        | "TextGeneratorForm"
+        | "TextGeneratorModels"
+        | "AddProvider"
+        | "AddProviderEnvironments"
+        | "AddProviderAgent"
+        | "AddProviderDetails"
+        | "AddProviderSecret"
+        | "AddProviderVariable"
+        | "AddProviderSignIn"
         | "SourceControlProvider"
         | "VoiceModels"
         | "CloudVoice"
         | "ScheduledTask"
         | "ScheduledTaskBranch"
         | "ScheduledTaskThread"
+        | "ToolsServer"
         | "McpServer"
         | "McpServerVariable"
         | "Project"
@@ -152,6 +183,7 @@ const IGNORED_LIFECYCLE_LINK =
 const SETTINGS_PAGES: Readonly<Record<string, SettingsLinkScreen>> = {
   "": { name: "Settings" },
   environments: { name: "Environments" },
+  access: { name: "Access" },
   "environment-new": { name: "AddEnvironment" },
   notifications: { name: "Notifications" },
   appearance: { name: "Appearance" },

@@ -1,15 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
   TrimmedNonEmptyString,
-  WorkerId,
-  type WorkflowCallSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import type { WorkflowCallSpec } from "@t3tools/contracts/factoryWorkflows";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";

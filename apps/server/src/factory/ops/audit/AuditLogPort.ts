@@ -1,10 +1,7 @@
-import {
-  type AuditEventCategory,
-  type AuditEventRecord,
-  type ProjectId,
-  type Sha256Hex,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { AuditEventCategory, AuditEventRecord } from "@t3tools/contracts/factoryCompliance";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

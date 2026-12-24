@@ -1,12 +1,8 @@
 import { CHECK_NOT_PASSED, WAIT_FOR_TICKET } from "../execution/ReviewOutcome.ts";
-import {
-  CriterionId,
-  type FactoryFeatureProgress,
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryStepId,
-  ProjectId,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import { CriterionId } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryFeatureProgress } from "@t3tools/contracts/factoryIntake";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";

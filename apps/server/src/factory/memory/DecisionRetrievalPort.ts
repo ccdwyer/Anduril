@@ -1,13 +1,12 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
   DecisionRetrievalResult,
   FactoryMemoryError,
-  FactoryProjectRole,
   MemoryProtectionLevel,
-  ProjectId,
   ScopedDecisionItem,
-  SteeringAuthorId,
-  SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryMemory";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Option from "effect/Option";

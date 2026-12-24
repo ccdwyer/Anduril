@@ -1,5 +1,6 @@
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
-import { ProjectId, SteeringAuthorId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Config from "effect/Config";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

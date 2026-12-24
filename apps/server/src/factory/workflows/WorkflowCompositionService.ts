@@ -1,9 +1,14 @@
 import {
-  FactoryRunId,
-  FactoryWorkflowCompError,
   NonNegativeInt,
   PositiveInt,
   TrimmedNonEmptyString,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import type { SlotId } from "@t3tools/contracts/factoryFleet";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import {
+  FactoryWorkflowCompError,
   WorkflowEdgeId,
   type FactoryWorkflowsCancelNodeInput,
   type FactoryWorkflowsCancelNodeResult,
@@ -11,11 +16,8 @@ import {
   type FactoryWorkflowsGetCompositionTreeResult,
   type FactoryWorkflowsListPilotWorkflowsInput,
   type FactoryWorkflowsListPilotWorkflowsResult,
-  type ProjectId,
-  type ProjectPrincipal,
-  type SlotId,
   type WorkflowCompositionNode,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";

@@ -1,4 +1,5 @@
-import { FactoryIntentRevision, FactoryRequestId, SteeringAuthorId } from "@t3tools/contracts";
+import { FactoryIntentRevision, FactoryRequestId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";

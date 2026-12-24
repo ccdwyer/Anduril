@@ -1,4 +1,5 @@
-import { TrimmedNonEmptyString, type PluginManifest } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type { PluginManifest } from "@t3tools/contracts/factoryPlugins";
 import {
   runIntakeConformanceChecks,
   type IntakeSdkPluginManifest,

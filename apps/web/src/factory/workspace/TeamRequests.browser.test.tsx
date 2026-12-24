@@ -1,13 +1,11 @@
 import "../../index.css";
-import {
-  EnvironmentId,
-  ProjectId,
-  SteeringAuthorId,
-  ThreadId,
-  type FactoryTeamCatalog,
-  type FactoryTeamCommand,
-  type FactoryTeamRequest,
-} from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type {
+  FactoryTeamCatalog,
+  FactoryTeamCommand,
+  FactoryTeamRequest,
+} from "@t3tools/contracts/factoryTeamRequests";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";

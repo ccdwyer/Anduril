@@ -1,14 +1,16 @@
+import type { ScheduledTaskId } from "@t3tools/contracts/baseSchemas";
 import {
   type OrchestrationV2Command,
   type OrchestrationV2CreationSource,
   OrchestrationV2DispatchCommandError,
   OrchestrationV2ThreadLaunchError,
   type OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import {
   type ScheduledTask,
   ScheduledTaskError,
-  type ScheduledTaskId,
   type ScheduledTaskUpsertInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/scheduledTask";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 

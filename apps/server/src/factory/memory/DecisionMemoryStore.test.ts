@@ -1,14 +1,13 @@
 import {
-  ArtifactId,
-  FactoryIntentRevision,
   NonNegativeInt,
   ProjectId,
-  type ScopedDecisionItem,
-  SteeringAuthorId,
-  SteeringDecisionId,
   ThreadId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision } from "@t3tools/contracts/factory";
+import { ArtifactId } from "@t3tools/contracts/factoryEvidence";
+import type { ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

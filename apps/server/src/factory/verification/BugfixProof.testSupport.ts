@@ -4,7 +4,7 @@ import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
-import type { PresetTestCommand } from "@t3tools/contracts";
+import type { PresetTestCommand } from "@t3tools/contracts/factoryPlugins";
 
 const git = (cwd: string, ...args: string[]) =>
   NodeChildProcess.execFileSync("git", args, {

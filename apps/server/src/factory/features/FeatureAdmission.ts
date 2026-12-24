@@ -1,5 +1,6 @@
 import { starterReview } from "@t3tools/shared/factoryWorkflowProposals";
-import { IntegrationContentCheck, type PublishedWorkflowRecord } from "@t3tools/contracts";
+import type { PublishedWorkflowRecord } from "@t3tools/contracts/factoryAuthoring";
+import { IntegrationContentCheck } from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import type * as SqlClient from "effect/sql/SqlClient";

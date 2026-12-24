@@ -1,13 +1,11 @@
-import {
-  PositiveInt,
-  TrimmedNonEmptyString,
-  type AttributableRunOutcome,
-  type BudgetScopeKind,
-  type BudgetUsageView,
-  type FactoryOrgSetBudgetCapInput,
-  type FactoryRequestId,
-  type ProjectId,
-} from "@t3tools/contracts";
+import { PositiveInt, TrimmedNonEmptyString, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type {
+  AttributableRunOutcome,
+  BudgetScopeKind,
+  BudgetUsageView,
+  FactoryOrgSetBudgetCapInput,
+} from "@t3tools/contracts/factoryOrg";
 import { useGT } from "gt-react";
 import { useState } from "react";
 

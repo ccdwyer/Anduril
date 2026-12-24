@@ -1,22 +1,20 @@
 import { ComparisonNote, comparisonFor } from "../evidence/ComparisonNote";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
-  projectCommand,
-  parsePersonLook,
-  projectScripts,
-  FactoryRequestId,
-  FactoryRunId,
   TrimmedNonEmptyString,
-  type CriterionSpec,
   type EnvironmentId,
-  type FactoryExecutionCandidateManifestView,
-  type FactoryWorkItemOperation,
-  type OpenBuildResult,
   type ProjectId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import type { CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type { FactoryExecutionCandidateManifestView } from "@t3tools/contracts/factoryExecution";
+import { parsePersonLook } from "@t3tools/contracts/factoryIdeation";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
+import { projectCommand, projectScripts } from "@t3tools/contracts/factoryPlugins";
+import type { OpenBuildResult } from "@t3tools/contracts/factoryPreview";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { pageCheckReport } from "@t3tools/shared/factoryInbox";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useState } from "react";
 import { Button } from "../../components/ui/button";

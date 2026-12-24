@@ -4,18 +4,17 @@ import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRunId } from "@t3tools/contracts/factory";
 import {
-  FactoryRunId,
   IntakeOutboxId,
-  ProjectId,
-  TrimmedNonEmptyString,
   WorkItemId,
   formatIntakeIdempotencyKey,
   type FactoryWorkItem,
   type IntakeCursorState,
   type IntakeSeverity,
   type IntakeTriggerKind,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import {
   defineIntakePlugin,
   runIntakeConformanceChecks,

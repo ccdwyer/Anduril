@@ -4,7 +4,7 @@
  * never releases it. Fable 03:16 UTC: unscored, a partial result with author and owner as one
  * principal; the deadlines are shortened and written in the record before the run.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 import { factoryActivityViewAt, foldFactoryEvents } from "@t3tools/shared/factoryActivity";
 
 import type { DrillOutcome } from "./drills.ts";

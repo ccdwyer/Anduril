@@ -2,11 +2,11 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as SqlClient from "effect/sql/SqlClient";
-import type { SqlError } from "effect/sql/SqlError";
+import type * as SqlError from "effect/sql/SqlError";
 
 import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
@@ -280,7 +280,7 @@ export const restartedMessageHold = Effect.fn("Factory.restartedMessageHold")(
   function* (
     { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
     message: OrchestrationV2ConversationMessage,
-  ): Effect.fn.Return<RestartedMessageHold | null, SqlError, SqlClient.SqlClient> {
+  ): Effect.fn.Return<RestartedMessageHold | null, SqlError.SqlError, SqlClient.SqlClient> {
     const { factoryOn } = yield* makeStartHold;
     // A running build goes on after a restart, and nobody could resume a queue in its chats.
     if (!factoryOn || (yield* (yield* makeRequestOf)(id))?.factoryStep) return null;

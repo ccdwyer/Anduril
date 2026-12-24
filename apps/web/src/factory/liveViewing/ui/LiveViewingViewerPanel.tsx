@@ -1,10 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
+import { type EnvironmentId, NonNegativeInt, type ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
 import {
   CaptureSourceId,
   FACTORY_LIVE_VIEWING_HTTP_PREFIX,
-  type EnvironmentId,
-  type FactoryProjectRole,
-  type FactoryRunId,
   type LiveViewingFrameMeta,
   type LiveViewingGrant,
   type LiveViewingNetworkPath,
@@ -12,10 +11,9 @@ import {
   type LiveViewingSessionId,
   LiveViewingSessionView,
   type LiveViewingStreamState,
-  NonNegativeInt,
-  type ProjectId,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryLiveViewing";
+import type { FactoryProjectRole } from "@t3tools/contracts/factoryRoles";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Schema from "effect/Schema";
 import { Button } from "../../../components/ui/button";
 import { Checkbox } from "../../../components/ui/checkbox";
@@ -28,7 +26,7 @@ import {
   ViewingAccessLost,
 } from "./liveViewingPlayback";
 import { RunViewerAccess } from "./RunViewerAccess";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useStableCallback } from "../../../hooks/useStableCallback";
 import { useContext, useEffect, useEffectEvent, useRef, useState } from "react";

@@ -1,15 +1,15 @@
+import type { FactoryRunId } from "@t3tools/contracts/factory";
+import type { SlotId } from "@t3tools/contracts/factoryFleet";
 import type {
   DetachedTaskId,
-  FactoryRunId,
   FactoryWorkflowCompError,
   PilotWorkflowSummary,
-  SlotId,
   WorkflowCallSpec,
   WorkflowCompositionNode,
   WorkflowCompositionNodeStatus,
   WorkflowEdgeId,
   WorkflowSendTaskSpec,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import type * as Schema from "effect/Schema";

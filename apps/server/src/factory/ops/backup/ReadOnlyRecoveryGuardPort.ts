@@ -1,10 +1,10 @@
-import {
-  type BackupId,
-  type CoordinatorRecoveryMode,
-  type FactoryRequestId,
-  type RecoveryModeKind,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type {
+  BackupId,
+  CoordinatorRecoveryMode,
+  RecoveryModeKind,
+} from "@t3tools/contracts/factoryCompliance";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

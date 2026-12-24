@@ -1,4 +1,6 @@
-import { FactoryRunId, type QueuedBuildChange, type SteeringAuthorId } from "@t3tools/contracts";
+import { FactoryRunId } from "@t3tools/contracts/factory";
+import type { QueuedBuildChange } from "@t3tools/contracts/factoryCollaboration";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { FactoryCoordinator } from "../FactoryCoordinator.ts";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

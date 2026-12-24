@@ -8,26 +8,32 @@ import { missingMergeDetails, type RequestProgress } from "@t3tools/shared/facto
 import { TechnicalDetails } from "../TechnicalDetails";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  TrimmedNonEmptyString,
+  type EnvironmentId,
+  type ProjectId,
+} from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import {
   APPROVED_WITHOUT_NOTE,
-  CHAT_RELEASE_STEP_ID,
-  chatReleaseDecisionId,
-  decisionGateRole,
+  type DecisionRecordView,
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import {
   FactoryExecutionError,
   isPersonLook,
-  isReleaseGateRole,
-  meetsGateRole,
-  TrimmedNonEmptyString,
-  type DecisionRecordView,
-  type EnvironmentId,
   type FactoryExecutionCandidateManifestView,
   type FactoryExecutionCorrelationView,
   type FactoryExecutionPrDeliveryView,
-  type FactoryRequestId,
-  type ProjectId,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import {
+  CHAT_RELEASE_STEP_ID,
+  chatReleaseDecisionId,
+  decisionGateRole,
+  isReleaseGateRole,
+  meetsGateRole,
+} from "@t3tools/contracts/factoryRoles";
+import type { SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as Cause from "effect/Cause";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT, useMessages } from "gt-react";
 import { type ReactNode, type Ref, useContext, useRef, useState } from "react";

@@ -1,13 +1,9 @@
-import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
-import type {
-  CodexMcpToolApproval,
-  EnvironmentId,
-  ProjectId,
-  ServerSettings,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { CodexMcpToolApproval, ServerSettings } from "@t3tools/contracts/settings";
 import { msg } from "gt-i18n";
 import type { ProjectGroup } from "./projectGrouping.ts";
 import type { EnvironmentConnectionPhase } from "../connection/presentation.ts";
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 
 interface SettingsEnvironmentState {
   readonly connection: { readonly phase: EnvironmentConnectionPhase };

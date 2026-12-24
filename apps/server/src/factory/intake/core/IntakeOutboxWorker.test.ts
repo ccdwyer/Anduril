@@ -1,11 +1,10 @@
 import { assert, describe, it } from "@effect/vitest";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
   IntakeOutboxId,
-  ProjectId,
   WorkItemId,
-  TrimmedNonEmptyString,
   formatIntakeIdempotencyKey,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";

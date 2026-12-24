@@ -3,7 +3,7 @@
  * the shared fold on the coordinator clock, the same code the panel runs. Unscored: scoring needs
  * the § 11 prerequisites and Fable's signoff.
  */
-import type { FactoryActivityProjection, FactoryEvent } from "@t3tools/contracts";
+import type { FactoryActivityProjection, FactoryEvent } from "@t3tools/contracts/factory";
 import {
   applyFactoryEvent,
   emptyFactoryActivityProjection,

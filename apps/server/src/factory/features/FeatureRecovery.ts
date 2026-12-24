@@ -2,14 +2,14 @@ import * as Clock from "effect/Clock";
 import * as Option from "effect/Option";
 import type { WorkflowExecutionDelegate } from "../workflows/WorkflowStarterPort.ts";
 import { readManualApproval } from "../intake/manual/ManualPmPushPlugin.ts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryAttemptId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
 import {
-  WorkflowDefId,
-  type ProjectId,
-  type FactoryAttemptId,
   type FactoryFeatureProgress,
   FactoryIntakeError,
   type FactoryIntakeRestartWorkItemInput,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryIntake";
 import * as Effect from "effect/Effect";
 import type * as SqlClient from "effect/sql/SqlClient";
 import { buildsDecision } from "../execution/BuildsSwitch.ts";

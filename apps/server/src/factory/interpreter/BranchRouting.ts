@@ -1,4 +1,8 @@
-import type { WorkflowBranchNode, WorkflowGraphEdge, WorkflowNodeId } from "@t3tools/contracts";
+import type {
+  WorkflowBranchNode,
+  WorkflowGraphEdge,
+  WorkflowNodeId,
+} from "@t3tools/contracts/factoryAuthoring";
 import type * as Schema from "effect/Schema";
 
 interface Scope {

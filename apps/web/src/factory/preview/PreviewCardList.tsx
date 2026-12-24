@@ -4,11 +4,13 @@ import type {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type {
   PreviewArtifactKind,
   PreviewCard,
   PreviewCardId,
   PreviewEdgeState,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPreview";
 import { useGT } from "gt-react";
 import { isLocalLoopbackHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import { useEffect, useState, type MouseEvent } from "react";

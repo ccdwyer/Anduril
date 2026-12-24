@@ -1,10 +1,9 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   type DryRunReport,
   type FactoryAuthoringRunDryRunInput,
   type FactoryAuthoringSaveDraftInput,
   type FactoryAuthoringValidateDefinitionInput,
-  type ProjectId,
-  type Sha256Hex,
   type WorkflowDraftRecord,
   type WorkflowValidationResult,
   createIntakeWorkflow,
@@ -12,7 +11,8 @@ import {
   WorkflowDefinitionV1,
   WorkflowDraftId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import { sha256 } from "@noble/hashes/sha2";
 import * as Hex from "effect/encoding/Hex";
 import * as Effect from "effect/Effect";

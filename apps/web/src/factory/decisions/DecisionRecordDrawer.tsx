@@ -2,10 +2,12 @@ import { needsDecisionNote, reviewTicket, reviewDecisionText } from "@t3tools/sh
 import {
   APPROVED_WITHOUT_NOTE,
   type DecisionRecordView,
-  type SteeringDecisionAction,
-  type SteeringDecisionBinding,
-  type SteeringDecisionId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import type {
+  SteeringDecisionAction,
+  SteeringDecisionBinding,
+  SteeringDecisionId,
+} from "@t3tools/contracts/factorySteering";
 import { useGT } from "gt-react";
 import {
   createContext,

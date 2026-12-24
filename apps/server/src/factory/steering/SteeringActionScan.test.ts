@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { FactoryAttemptId, FactoryStepId } from "@t3tools/contracts";
+import { FactoryAttemptId, FactoryStepId } from "@t3tools/contracts/factory";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

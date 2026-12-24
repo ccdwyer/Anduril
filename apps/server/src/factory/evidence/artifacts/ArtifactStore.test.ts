@@ -2,19 +2,16 @@
 import * as NodeCrypto from "node:crypto";
 
 import { assert, it } from "@effect/vitest";
+import { CommandId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  ArtifactId,
-  CommandId,
-  CriterionId,
   FactoryAttemptId,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type ArtifactBinding,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factory";
+import { ArtifactId, CriterionId, type ArtifactBinding } from "@t3tools/contracts/factoryEvidence";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
@@ -30,7 +27,7 @@ import { LeaseFenceVerifierPort } from "../../fleet/leases/LeaseFenceVerifierPor
 import { ProjectRolePort } from "../../roles/ProjectRolePort.ts";
 import { makeFakeBlobStorageBackendPort } from "../../ops/fakes/FakeOpsPorts.ts";
 import { BlobStorageBackendPort } from "../../ops/storage/BlobStorageBackendPort.ts";
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { runFactoryEvidenceMigrations } from "../EvidenceMigrations.ts";
 import { runFactorySnapshotMigrations } from "../snapshots/SnapshotMigrations.ts";
 import * as SnapshotStore from "../snapshots/SnapshotStore.ts";

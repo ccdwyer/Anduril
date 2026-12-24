@@ -1,15 +1,10 @@
-import {
-  type AttributableRunOutcome,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
-  type ProposalId,
-  RunOutcomeId,
-  type Sha256Hex,
-  SteeringAuthorId,
-  TrimmedNonEmptyString,
-  WorkflowDefId,
-} from "@t3tools/contracts";
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import type { ProposalId } from "@t3tools/contracts/factoryImprovement";
+import { type AttributableRunOutcome, RunOutcomeId } from "@t3tools/contracts/factoryOrg";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";

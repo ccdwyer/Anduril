@@ -1,13 +1,13 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Deterministic SHA-256 digests for restore audit events.
 import * as NodeCrypto from "node:crypto";
 
+import { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
   BackupId,
   type CoordinatorRecoveryMode,
-  FactoryRequestId,
   type RecoveryModeKind,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryCompliance";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

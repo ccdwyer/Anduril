@@ -1,15 +1,13 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
-  FactoryRequestId,
-  FactoryRunId,
-  FactoryStepId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  SteeringAuthorId,
   TrimmedNonEmptyString,
-  WorkerId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import { WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

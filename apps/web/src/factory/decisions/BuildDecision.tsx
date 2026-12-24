@@ -1,5 +1,6 @@
 import { needsDecisionNote, reviewDecisionText, reviewTicket } from "@t3tools/shared/factoryInbox";
-import type { DecisionRecordView, SteeringDecisionId } from "@t3tools/contracts";
+import type { DecisionRecordView } from "@t3tools/contracts/factoryDecisionsRpc";
+import type { SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import { useGT } from "gt-react";
 import {
   type ReactNode,

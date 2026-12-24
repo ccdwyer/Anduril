@@ -1,9 +1,30 @@
-import * as C from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FACTORY_DECISION_WS_METHODS } from "@t3tools/contracts/factoryDecisionsRpc";
+import {
+  FACTORY_EVIDENCE_WS_METHODS,
+  FactoryEvidenceGetRunReportResult,
+} from "@t3tools/contracts/factoryEvidence";
+import {
+  FACTORY_EXECUTION_WS_METHODS,
+  FactoryExecutionGetCandidateManifestResult,
+} from "@t3tools/contracts/factoryExecution";
+import { FACTORY_IDEATION_WS_METHODS } from "@t3tools/contracts/factoryIdeation";
+import { FactoryInboxChange } from "@t3tools/contracts/factoryInbox";
+import {
+  FACTORY_INTAKE_WS_METHODS,
+  FactoryIntakeListWorkItemsResult,
+  FactoryWorkItemOperation,
+} from "@t3tools/contracts/factoryIntake";
+import { FACTORY_MOBILE_DELIVERY_WS_METHODS } from "@t3tools/contracts/factoryMobileDelivery";
+import { FACTORY_PREVIEW_WS_METHODS } from "@t3tools/contracts/factoryPreview";
+import { FACTORY_ROLES_WS_METHODS, ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import { WsRpcGroup } from "@t3tools/contracts/rpc";
 import { inboxRows } from "@t3tools/shared/factoryInbox";
 import { needsUpdate, personalWait } from "@t3tools/shared/factoryInboxCount";
 import * as Schema from "effect/Schema";
-import { Rpc } from "effect/rpc";
-import type { AST } from "effect/SchemaAST";
+import * as Rpc from "effect/rpc/Rpc";
+import type * as SchemaAST from "effect/SchemaAST";
 import { expect, it } from "vite-plus/test";
 import { phoneGroup } from "./factoryPhone.ts";
 import { WsRpcClientGroup } from "./clientGroup.ts";
@@ -11,8 +32,8 @@ import { WsRpcClientGroup } from "./clientGroup.ts";
 // Populate optional branches too. Each string enum is changed separately in an otherwise
 // decodable reply. A newly added literal field joins the compatibility test automatically.
 type Path = string[];
-function fixture(ast: AST, paths: Path[] = [], path: Path = []): unknown {
-  const child = (node: AST, key: string) => fixture(node, paths, [...path, key]);
+function fixture(ast: SchemaAST.AST, paths: Path[] = [], path: Path = []): unknown {
+  const child = (node: SchemaAST.AST, key: string) => fixture(node, paths, [...path, key]);
   switch (ast._tag) {
     case "Union":
       return fixture(
@@ -67,38 +88,38 @@ function replace(value: unknown, [key, ...rest]: Path): unknown {
 }
 
 const tags = [
-  ...Object.values(C.FACTORY_DECISION_WS_METHODS),
-  ...Object.values(C.FACTORY_MOBILE_DELIVERY_WS_METHODS),
-  C.FACTORY_ROLES_WS_METHODS.whoami,
-  C.FACTORY_ROLES_WS_METHODS.listProjectMembers,
-  C.FACTORY_INTAKE_WS_METHODS.listWorkItems,
-  C.FACTORY_INTAKE_WS_METHODS.submitManualPush,
-  C.FACTORY_EXECUTION_WS_METHODS.getCorrelation,
-  C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
-  C.FACTORY_EVIDENCE_WS_METHODS.listArtifacts,
-  C.FACTORY_EVIDENCE_WS_METHODS.getRunReport,
-  C.FACTORY_PREVIEW_WS_METHODS.listByRequest,
-  C.FACTORY_IDEATION_WS_METHODS.getSession,
-  C.FACTORY_IDEATION_WS_METHODS.submitAnswers,
-  C.FACTORY_IDEATION_WS_METHODS.acceptVersion,
+  ...Object.values(FACTORY_DECISION_WS_METHODS),
+  ...Object.values(FACTORY_MOBILE_DELIVERY_WS_METHODS),
+  FACTORY_ROLES_WS_METHODS.whoami,
+  FACTORY_ROLES_WS_METHODS.listProjectMembers,
+  FACTORY_INTAKE_WS_METHODS.listWorkItems,
+  FACTORY_INTAKE_WS_METHODS.submitManualPush,
+  FACTORY_EXECUTION_WS_METHODS.getCorrelation,
+  FACTORY_EXECUTION_WS_METHODS.getCandidateManifest,
+  FACTORY_EVIDENCE_WS_METHODS.listArtifacts,
+  FACTORY_EVIDENCE_WS_METHODS.getRunReport,
+  FACTORY_PREVIEW_WS_METHODS.listByRequest,
+  FACTORY_IDEATION_WS_METHODS.getSession,
+  FACTORY_IDEATION_WS_METHODS.submitAnswers,
+  FACTORY_IDEATION_WS_METHODS.acceptVersion,
 ];
 it.each(tags)(
   "isolates future literals in %s without changing requests or the strict decoder",
   (tag) => {
-    const rpc = C.WsRpcGroup.requests.get(tag)!;
+    const rpc = WsRpcGroup.requests.get(tag)!;
     const strict = decode(WsRpcClientGroup, tag);
     const phone = decode(phoneGroup, tag);
     expect(phoneGroup.requests.get(tag)?.payloadSchema).toBe(rpc.payloadSchema);
     const paths: Path[] = [];
     const wire = fixture(rpc.successSchema.ast, paths);
     const baseline = strict(wire) as Record<string, unknown>;
-    if (tag === C.FACTORY_EXECUTION_WS_METHODS.getCorrelation)
+    if (tag === FACTORY_EXECUTION_WS_METHODS.getCorrelation)
       Object.assign(baseline.correlation as object, { status: "running" });
-    if (tag === C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest) {
+    if (tag === FACTORY_EXECUTION_WS_METHODS.getCandidateManifest) {
       Object.assign(baseline.manifest as object, { status: "committed" });
       Object.assign(baseline.verification as object, { status: "verified" });
     }
-    if (tag === C.FACTORY_INTAKE_WS_METHODS.listWorkItems) {
+    if (tag === FACTORY_INTAKE_WS_METHODS.listWorkItems) {
       Object.assign((baseline.operations as object[])[0]!, {
         intake: "dispatched",
         execution: "running",
@@ -113,7 +134,7 @@ it.each(tags)(
       const mixed = replace(baseline, path);
       expect(() => strict(mixed), path.join(".")).toThrow();
       const result = phone(mixed) as Record<string, unknown>;
-      if (tag === C.FACTORY_DECISION_WS_METHODS.decide) expect(result.decision).toBeNull();
+      if (tag === FACTORY_DECISION_WS_METHODS.decide) expect(result.decision).toBeNull();
       else expect(JSON.stringify(result), path.join(".")).toContain("factoryUpdateRequired");
       const field = path[0]!;
       if (Array.isArray(baseline[field]))
@@ -131,7 +152,7 @@ const knownNotices = [
   ["remote_check", "Lab", 123, false],
   ["locations", "Studio", ["Lab"]],
   ["locations", null, []],
-] as const satisfies ReadonlyArray<C.FactoryWorkItemOperation["buildNotice"]>;
+] as const satisfies ReadonlyArray<FactoryWorkItemOperation["buildNotice"]>;
 
 it.each([
   { notice: "future" },
@@ -139,10 +160,8 @@ it.each([
   { notice: ["remote_check", "Lab", 123, false, "extra"] },
   { notice: ["locations", "Studio", ["Lab"], "extra"] },
 ])("isolates an unsupported build notice $notice from every known notice", ({ notice }) => {
-  const tag = C.FACTORY_INTAKE_WS_METHODS.listWorkItems;
-  const wire = fixture(
-    C.FactoryIntakeListWorkItemsResult.ast,
-  ) as C.FactoryIntakeListWorkItemsResult;
+  const tag = FACTORY_INTAKE_WS_METHODS.listWorkItems;
+  const wire = fixture(FactoryIntakeListWorkItemsResult.ast) as FactoryIntakeListWorkItemsResult;
   const notices = [notice, ...knownNotices];
   const mixed = {
     ...wire,
@@ -160,7 +179,7 @@ it.each([
     })),
   };
   expect(() => decode(WsRpcClientGroup, tag)(mixed)).toThrow();
-  const page = decode(phoneGroup, tag)(mixed) as C.FactoryIntakeListWorkItemsResult;
+  const page = decode(phoneGroup, tag)(mixed) as FactoryIntakeListWorkItemsResult;
   expect(page.operations?.slice(1)).toEqual(mixed.operations.slice(1));
   const rows = inboxRows(page);
   expect(rows).toHaveLength(notices.length);
@@ -171,10 +190,10 @@ it.each([
 });
 
 it("keeps stale verification distinct from a new server state while the wire accepts both", () => {
-  const tag = C.FACTORY_EXECUTION_WS_METHODS.getCandidateManifest;
+  const tag = FACTORY_EXECUTION_WS_METHODS.getCandidateManifest;
   const wire = fixture(
-    C.FactoryExecutionGetCandidateManifestResult.ast,
-  ) as C.FactoryExecutionGetCandidateManifestResult;
+    FactoryExecutionGetCandidateManifestResult.ast,
+  ) as FactoryExecutionGetCandidateManifestResult;
   const candidate = {
     manifest: { ...wire.manifest, status: "committed" },
     verification: { status: "stale", detail: "Refresh the request." },
@@ -187,10 +206,8 @@ it("keeps stale verification distinct from a new server state while the wire acc
 });
 
 it("counts a future state even when the operation also says completed", () => {
-  const tag = C.FACTORY_INTAKE_WS_METHODS.listWorkItems;
-  const wire = fixture(
-    C.FactoryIntakeListWorkItemsResult.ast,
-  ) as C.FactoryIntakeListWorkItemsResult;
+  const tag = FACTORY_INTAKE_WS_METHODS.listWorkItems;
+  const wire = fixture(FactoryIntakeListWorkItemsResult.ast) as FactoryIntakeListWorkItemsResult;
   const page = decode(
     phoneGroup,
     tag,
@@ -207,16 +224,16 @@ it("counts a future state even when the operation also says completed", () => {
         chatId: null,
       },
     ],
-  }) as C.FactoryIntakeListWorkItemsResult;
+  }) as FactoryIntakeListWorkItemsResult;
   const [row] = inboxRows(page);
   expect(row?.operation).toBeNull();
   expect(needsUpdate(row?.needsYou)).toBe(true);
   expect(
     personalWait(
       row!.needsYou,
-      C.ProjectPrincipal.make({
-        actorId: C.SteeringAuthorId.make("reader"),
-        displayName: C.TrimmedNonEmptyString.make("Reader"),
+      ProjectPrincipal.make({
+        actorId: SteeringAuthorId.make("reader"),
+        displayName: TrimmedNonEmptyString.make("Reader"),
         globalOperator: false,
         rolesByProject: {},
       }),
@@ -226,13 +243,11 @@ it("counts a future state even when the operation also says completed", () => {
 });
 
 it("keeps neighboring checks and the server explanation without accepting the report", () => {
-  const wire = fixture(
-    C.FactoryEvidenceGetRunReportResult.ast,
-  ) as C.FactoryEvidenceGetRunReportResult;
+  const wire = fixture(FactoryEvidenceGetRunReportResult.ast) as FactoryEvidenceGetRunReportResult;
   const valid = wire.verdicts[0]!;
   const result = decode(
     phoneGroup,
-    C.FACTORY_EVIDENCE_WS_METHODS.getRunReport,
+    FACTORY_EVIDENCE_WS_METHODS.getRunReport,
   )({
     ...wire,
     criteria: [...wire.criteria, { ...wire.criteria[0], criterionId: "new" }],
@@ -264,13 +279,13 @@ it("keeps neighboring checks and the server explanation without accepting the re
 });
 
 it("keeps inbox ticks numeric and ignores extra labels", () => {
-  const tick = Schema.decodeUnknownSync(C.FactoryInboxChange);
+  const tick = Schema.decodeUnknownSync(FactoryInboxChange);
   expect(tick({ serverNow: 1, kind: "future" })).toEqual({ serverNow: 1 });
   expect(() => tick({ serverNow: "future" })).toThrow();
 });
 
 it("does not trust a compatibility flag from the wire", () => {
-  const tag = C.FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt;
+  const tag = FACTORY_MOBILE_DELIVERY_WS_METHODS.recordReceipt;
   const wire = { state: "not_installed_yet", reason: "waiting", factoryUpdateRequired: "forged" };
   expect(decode(phoneGroup, tag)(wire)).toEqual({ state: wire.state, reason: "waiting" });
 });

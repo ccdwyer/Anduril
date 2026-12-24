@@ -1,5 +1,5 @@
 import { assert, it } from "@effect/vitest";
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import * as Effect from "effect/Effect";
 
 import { runSeededSuite } from "./runner.ts";

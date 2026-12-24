@@ -1,14 +1,13 @@
+import { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import {
   type DecisionRecordView,
-  EnvironmentId,
   FactoryDecisionError,
-  FactoryRolesError,
-  SteeringAuthorId,
-  SteeringCommandId,
-  SteeringDecisionId,
   type FactoryDecisionsDecideInput,
   type FactoryDecisionsDecideResult,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryDecisionsRpc";
+import { FactoryRolesError } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
+import { SteeringCommandId } from "@t3tools/contracts/factorySteeringRpc";
 import { describe, expect, it } from "vite-plus/test";
 
 import { EnvironmentRpcUnavailableError } from "../rpc/client.ts";

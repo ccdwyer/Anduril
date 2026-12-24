@@ -1,5 +1,5 @@
 // oxlint-disable effecttsgo/node-builtin-import -- Private filesystem staging and a process-scoped SQLite lock independent of the live database.
-import { BackupStatus } from "@t3tools/contracts";
+import { BackupStatus } from "@t3tools/contracts/computerSetup";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import * as NodeSqlite from "node:sqlite";

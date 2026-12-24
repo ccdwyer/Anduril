@@ -4,19 +4,16 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   AuthTerminalOperateScope,
-  FactoryRolesError,
-  EnvironmentId,
-  ProjectId,
-  ProviderDriverKind,
-  ProviderInstanceId,
   type AuthSessionState,
-  type ProviderAuthState,
-  type ProviderInstallState,
-  type ServerProvider,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/auth";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts/providerInstance";
+import type { ProviderAuthState, ProviderInstallState } from "@t3tools/contracts/providerSetup";
+import type { ServerProvider } from "@t3tools/contracts/server";
 import * as Cause from "effect/Cause";
-import { AsyncResult, Atom } from "effect/reactivity";
-import { page, userEvent } from "vite-plus/test/browser";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import { userEvent, page } from "vite-plus/test/browser";
 import { expect, it, vi } from "vite-plus/test";
 
 import "~/index.css";
@@ -140,6 +137,7 @@ import { ComputerSetupButton } from "./ComputerSetupHost";
 import { factoryRolesEnvironment } from "../../factory/fleet/fleetRpc";
 import { Checklist } from "./ComputerSetupDialog";
 import { ComputerAgents, WelcomePage } from "./WelcomePage";
+import { FactoryRolesError } from "@t3tools/contracts/factoryRoles";
 
 const primaryId = EnvironmentId.make("primary");
 const CAN_SET_UP = { canInstall: true, canAuthenticate: true } as const;

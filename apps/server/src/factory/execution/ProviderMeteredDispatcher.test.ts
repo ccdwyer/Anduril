@@ -13,7 +13,12 @@ import * as NodePath from "node:path";
 import { assert, describe, it } from "@effect/vitest";
 import { PhoneCheck } from "../intake/manual/PhoneCheck.ts";
 import {
-  FactoryAuthoringError,
+  ProjectId,
+  NonNegativeInt,
+  ThreadId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FactoryAttemptId,
   FactoryEmitterEpoch,
   FactoryEmitterId,
@@ -21,18 +26,15 @@ import {
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  ProjectId,
-  Sha256Hex,
-  NonNegativeInt,
-  SlotId,
-  SteeringAuthorId,
-  SteeringDecisionId,
-  ThreadId,
-  TrimmedNonEmptyString,
-  WorkerId,
+} from "@t3tools/contracts/factory";
+import {
+  FactoryAuthoringError,
   WorkflowDefId,
   WorkflowNodeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryAuthoring";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { SlotId, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId, SteeringDecisionId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";

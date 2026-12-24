@@ -3,7 +3,7 @@
  * with its unheld control (Fable 05:40 UTC), and the claim-time fence check with its control
  * (Fable 15:14 UTC; not the stale-turn drill). No effect event is a fixture failure, not a pass.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import {
   effectKeyOf,

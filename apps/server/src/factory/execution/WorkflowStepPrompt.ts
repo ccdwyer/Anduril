@@ -1,10 +1,7 @@
-import {
-  FactoryAuthoringError,
-  type DecisionRetrievalResult,
-  type ProjectId,
-  type ScopedDecisionItem,
-  type SteeringAuthorId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryAuthoringError } from "@t3tools/contracts/factoryAuthoring";
+import type { DecisionRetrievalResult, ScopedDecisionItem } from "@t3tools/contracts/factoryMemory";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";

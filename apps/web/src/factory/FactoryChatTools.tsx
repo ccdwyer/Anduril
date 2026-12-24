@@ -12,16 +12,11 @@ import {
   statusText,
   unprovenChangeText,
 } from "@t3tools/shared/factoryInbox";
-import {
-  AuthOrchestrationOperateScope,
-  isChatReleaseDecisionId,
-  type EnvironmentId,
-  type FactoryRequestId,
-  type FactoryWorkItemOperation,
-  type ProjectId,
-  type ProjectPrincipal,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import type { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
+import { isChatReleaseDecisionId, type ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
 import { isBuilderThread } from "@t3tools/client-runtime/state/thread-requests";
 import * as Schema from "effect/Schema";
 import { part, plural, useGT } from "gt-react";

@@ -3,22 +3,23 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
-import {
-  type CriterionId,
-  type FactoryAttemptId,
-  type FactoryIntentRevision,
-  type FactoryLeaseFence,
-  type FactoryRequestId,
-  type FactoryRunId,
-  type FactoryStepId,
-  type ProjectId,
-  type Sha256Hex,
-  type SteeringAuthorId,
-  TrimmedNonEmptyString,
-  type VerificationArtifact,
-  type VerificationArtifactKind,
-  type WorkerId,
-} from "@t3tools/contracts";
+import { type ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryAttemptId,
+  FactoryIntentRevision,
+  FactoryLeaseFence,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type {
+  CriterionId,
+  Sha256Hex,
+  VerificationArtifact,
+  VerificationArtifactKind,
+} from "@t3tools/contracts/factoryEvidence";
+import type { WorkerId } from "@t3tools/contracts/factoryFleet";
+import type { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";

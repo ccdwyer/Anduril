@@ -1,4 +1,4 @@
-import { FactoryWaitClass } from "@t3tools/contracts";
+import { FactoryWaitClass } from "@t3tools/contracts/factory";
 import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
 import { describe, expect, it } from "vite-plus/test";
 

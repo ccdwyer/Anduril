@@ -1,5 +1,8 @@
 import { describeLandedChange, type LandedChange } from "./LandedChangeLookup.ts";
-import type { FactoryErrorWatchBlameView, FactoryErrorWatchEvidence } from "@t3tools/contracts";
+import type {
+  FactoryErrorWatchBlameView,
+  FactoryErrorWatchEvidence,
+} from "@t3tools/contracts/factoryErrorWatch";
 
 export interface BlameRow {
   readonly blame_status: "pending" | "assigned" | "unassigned";

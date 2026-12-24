@@ -1,4 +1,4 @@
-import type { WorkflowTrustedActionNode } from "@t3tools/contracts";
+import type { WorkflowTrustedActionNode } from "@t3tools/contracts/factoryAuthoring";
 import { useGT } from "gt-react";
 
 export interface TrustedActionNodeCardProps {

@@ -3,7 +3,7 @@
  * while a run holds a hold, a claim (on Steering's publish fixture) and a receipt.
  * Local driver output; no trial is scored.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 
 import { appliedReportLines, type ApplicationRow, type BlindPeriod } from "./applied.ts";
 import {

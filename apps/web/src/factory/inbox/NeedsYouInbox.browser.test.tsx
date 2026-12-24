@@ -1,22 +1,22 @@
 import "../../index.css";
 import {
-  type FactoryInboxChange,
-  FACTORY_INBOX_WS_METHODS,
-  FACTORY_EXECUTION_WS_METHODS,
-  FACTORY_INTAKE_WS_METHODS,
-  FACTORY_ROLES_WS_METHODS,
-  FactoryRolesError,
-  type FactoryNeedsYou,
-  FactoryRequestId,
   NonNegativeInt,
   PositiveInt,
   ProjectId,
-  Sha256Hex,
-  SteeringAuthorId,
   ThreadId,
   TrimmedNonEmptyString,
-  WorkItemId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
+import { FACTORY_EXECUTION_WS_METHODS } from "@t3tools/contracts/factoryExecution";
+import {
+  type FactoryInboxChange,
+  FACTORY_INBOX_WS_METHODS,
+  type FactoryNeedsYou,
+} from "@t3tools/contracts/factoryInbox";
+import { FACTORY_INTAKE_WS_METHODS, WorkItemId } from "@t3tools/contracts/factoryIntake";
+import { FACTORY_ROLES_WS_METHODS, FactoryRolesError } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { AnyRouter } from "@tanstack/react-router";
 import type * as Cause from "effect/Cause";
@@ -24,7 +24,8 @@ import type * as Context from "effect/Context";
 import { RegistryContext } from "@effect/atom-react";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import * as Effect from "effect/Effect";
-import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import { expect, it, vi } from "vite-plus/test";

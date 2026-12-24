@@ -1,12 +1,9 @@
 import { assert, it } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  AuthOrchestrationReadScope,
-  type FactoryRequestId,
-  type OrchestrationV2StoredEvent,
-  ProjectId,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope, AuthOrchestrationReadScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import type { OrchestrationV2StoredEvent } from "@t3tools/contracts/orchestrationV2";
 import { factoryActivityViewAt } from "@t3tools/shared/factoryActivity";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -16,7 +13,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
-import { HttpServerResponse } from "effect/http";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import { ProjectRoleError, ProjectRolePort } from "./roles/ProjectRolePort.ts";

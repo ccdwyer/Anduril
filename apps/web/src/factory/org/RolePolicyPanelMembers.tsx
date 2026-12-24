@@ -1,15 +1,14 @@
 import { useLocation } from "@tanstack/react-router";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import {
   FactoryProjectRole as ProjectRoles,
-  SteeringAuthorId,
-  type EnvironmentId,
-  type ProjectId,
   type ProjectMemberEntry,
   type FactoryProjectRole,
   type ProjectAccessAction,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { useGT } from "gt-react";
 import { useContext, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";

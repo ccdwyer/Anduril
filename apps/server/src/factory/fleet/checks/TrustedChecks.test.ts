@@ -6,20 +6,20 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 import * as NodeURL from "node:url";
-import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
+import * as HttpRouter from "effect/http/HttpRouter";
+import * as HttpServer from "effect/http/HttpServer";
+import * as HttpServerRequest from "effect/http/HttpServerRequest";
+import * as HttpServerResponse from "effect/http/HttpServerResponse";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
-import { HttpRouter, HttpServer } from "effect/http";
 import { layerFactoryDistributedWorkerRoutes } from "../../../http.ts";
 import { describe, afterEach, assert, beforeEach, it, vi } from "@effect/vitest";
-import {
-  AuthOrchestrationOperateScope,
-  builderRepairCommand,
-  ProjectId,
-  SteeringAuthorId,
-  TrustedActionId,
-  WorkerId,
-} from "@t3tools/contracts";
+import { AuthOrchestrationOperateScope } from "@t3tools/contracts/auth";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { TrustedActionId } from "@t3tools/contracts/factoryAuthoring";
+import { builderRepairCommand, WorkerId } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as TestClock from "effect/testing/TestClock";
@@ -27,7 +27,6 @@ import * as Fiber from "effect/Fiber";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
-import { HttpServerRequest, HttpServerResponse } from "effect/http";
 
 import { MCP_CLIENT_SUBJECT } from "../../../auth/EnvironmentAuth.ts";
 import { AuditLogPort } from "../../ops/audit/AuditLogPort.ts";

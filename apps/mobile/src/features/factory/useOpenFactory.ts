@@ -1,4 +1,5 @@
-import type { EnvironmentId, FactoryRequestId, ProjectId } from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import { useGT } from "gt-react-native";
 
 import * as Dialog from "../../components/ui/Dialog";

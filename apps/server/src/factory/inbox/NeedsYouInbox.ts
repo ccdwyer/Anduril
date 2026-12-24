@@ -1,11 +1,7 @@
-import {
-  type FactoryNeedsYou,
-  type FactoryProjectRole,
-  type FactoryWorkItem,
-  type FactoryWorkItemOperation,
-  meetsGateRole,
-  type ProjectId,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryNeedsYou } from "@t3tools/contracts/factoryInbox";
+import type { FactoryWorkItem, FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
+import { type FactoryProjectRole, meetsGateRole } from "@t3tools/contracts/factoryRoles";
 import { ticketOperation } from "@t3tools/shared/factoryBoardStatus";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

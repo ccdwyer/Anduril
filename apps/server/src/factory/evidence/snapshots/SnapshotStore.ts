@@ -1,19 +1,17 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content addressing & UUIDs.
 import * as NodeCrypto from "node:crypto";
 
+import { ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
 import {
   DEFAULT_SNAPSHOT_BOUNDS,
-  FactoryRequestId,
-  FactoryRunId,
-  ProjectId,
   SnapshotId,
   type AmbientSnapshot,
   type SnapshotPauseReason,
   type SnapshotProjectConfig,
   type SnapshotRunUsage,
   type SnapshotTrigger,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factorySnapshots";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";

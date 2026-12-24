@@ -1,7 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- SHA-256 content verification & AWS SigV4 HMAC-SHA256 signing.
 import * as NodeCrypto from "node:crypto";
 
-import { type Sha256Hex } from "@t3tools/contracts";
+import type { Sha256Hex } from "@t3tools/contracts/factoryEvidence";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

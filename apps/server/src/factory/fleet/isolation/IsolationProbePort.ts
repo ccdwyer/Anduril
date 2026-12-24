@@ -1,10 +1,10 @@
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import type {
-  ProjectId,
   SlotId,
   SlotPoolKind,
   WorkerIsolationMode,
   WorkerOs,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";

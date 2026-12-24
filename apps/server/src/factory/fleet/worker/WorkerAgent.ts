@@ -1,28 +1,32 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Mandatory default filesystem wipe and post-wipe existence check on revocation.
 import * as NodeFS from "node:fs";
 
-import {
-  type CheckpointManifest,
-  type CheckpointOpenWait,
-  type FactoryAttemptId,
-  type FactoryCheckpointId,
-  type FactoryEmitterEpoch,
-  type FactoryEmitterId,
-  type FactoryIntentRevision,
-  type FactoryRequestId,
-  type FactoryRunId,
-  type FactoryStepId,
-  type LeaseId,
-  type LeaseRecord,
-  type ProjectId,
-  type SlotId,
-  type SlotPoolKind,
-  type WorkerCapability,
-  type WorkerDescriptor,
-  type WorkerId,
-  type WorkerIsolationMode,
-  type WorkerOs,
-} from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryAttemptId,
+  FactoryEmitterEpoch,
+  FactoryEmitterId,
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryRunId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type {
+  CheckpointManifest,
+  CheckpointOpenWait,
+  FactoryCheckpointId,
+} from "@t3tools/contracts/factoryCheckpoints";
+import type {
+  LeaseId,
+  LeaseRecord,
+  SlotId,
+  SlotPoolKind,
+  WorkerCapability,
+  WorkerDescriptor,
+  WorkerId,
+  WorkerIsolationMode,
+  WorkerOs,
+} from "@t3tools/contracts/factoryFleet";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";

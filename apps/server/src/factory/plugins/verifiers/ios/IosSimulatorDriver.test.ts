@@ -5,15 +5,10 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
 import { assert, it } from "@effect/vitest";
-import {
-  CriterionId,
-  FactoryIntentRevision,
-  FactoryRequestId,
-  FactoryStepId,
-  TrimmedNonEmptyString,
-  type CriterionSpec,
-  type IosVerifierPresetConfig,
-} from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
+import { FactoryIntentRevision, FactoryRequestId, FactoryStepId } from "@t3tools/contracts/factory";
+import { CriterionId, type CriterionSpec } from "@t3tools/contracts/factoryEvidence";
+import type { IosVerifierPresetConfig } from "@t3tools/contracts/factoryPlugins";
 import * as Effect from "effect/Effect";
 
 import { evaluateIosCriterionObservation } from "./IosVerifierPlugin.ts";

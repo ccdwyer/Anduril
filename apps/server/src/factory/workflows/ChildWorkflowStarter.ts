@@ -1,4 +1,5 @@
-import { type FactoryRunId, FactoryWorkflowCompError } from "@t3tools/contracts";
+import type { FactoryRunId } from "@t3tools/contracts/factory";
+import { FactoryWorkflowCompError } from "@t3tools/contracts/factoryWorkflows";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import type { WorkflowStarterPort, WorkflowStarterError } from "./WorkflowStarterPort.ts";

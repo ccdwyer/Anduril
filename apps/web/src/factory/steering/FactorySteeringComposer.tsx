@@ -1,13 +1,10 @@
-import {
-  CommandId,
-  type EnvironmentId,
-  type FactoryIntentRevision,
-  type FactoryRequestId,
-  type FactoryStepId,
-  type SteeringAuthorId,
-  type SteeringSend,
-  type ThreadId,
-} from "@t3tools/contracts";
+import { CommandId, type EnvironmentId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type { SteeringAuthorId, SteeringSend } from "@t3tools/contracts/factorySteering";
 import { useGT } from "gt-react";
 import { useEffect, useEffectEvent } from "react";
 

@@ -10,15 +10,12 @@ import {
   queuedWorkItem,
   queueFrozen,
 } from "@t3tools/client-runtime/state/factory-ideation";
-import {
-  type EnvironmentId,
-  type FactoryIdeationSessionView,
-  type FactoryRequestId,
-  type FactoryWorkItem,
-  type ProjectId,
-  type ProjectPrincipal,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { FactoryIdeationSessionView } from "@t3tools/contracts/factoryIdeation";
+import type { FactoryWorkItem } from "@t3tools/contracts/factoryIntake";
+import type { ProjectPrincipal } from "@t3tools/contracts/factoryRoles";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { msg } from "gt-i18n";
 import { useState } from "react";
 import { Text, TextInput, View } from "nitro-ui-renderer";

@@ -1,4 +1,4 @@
-import type { ProjectId } from "@t3tools/contracts";
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
 import { parseSetupProposals as compileProposals } from "@t3tools/shared/factoryWorkflowProposals";
 import { mSource, msg } from "gt-react";
 import type { MessageResolver } from "../../i18n/messages";

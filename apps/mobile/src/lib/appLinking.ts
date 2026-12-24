@@ -1,5 +1,5 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
-import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts";
+import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts/factoryMobileDelivery";
 
 /**
  * The Expo dev client launches the app via

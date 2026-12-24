@@ -6,7 +6,7 @@ import { expect, it } from "@effect/vitest";
 import { isFactoryServerOnlyKey, withoutFactorySecrets } from "@t3tools/shared/HostProcess";
 import { factorySecretNames } from "@t3tools/shared/testing/factorySecretNames";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { Command } from "effect/cli";
+import * as Command from "effect/cli/Command";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { serveCommand, checksCommand } from "../cli/serverCommand.ts";

@@ -3,13 +3,11 @@ import { REVIEW_NODE_ID } from "@t3tools/shared/factoryWorkflowProposals";
 import { APP_ENV_PREFIX } from "@t3tools/contracts/appIdentity";
 import * as NodeCrypto from "node:crypto";
 
-import {
-  PROJECT_CHECKS,
-  type FactoryBugfixProofView,
-  FactoryRequestId,
-  ProjectId,
-  type WorkflowDefinitionV1,
-} from "@t3tools/contracts";
+import { ProjectId } from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId } from "@t3tools/contracts/factory";
+import type { WorkflowDefinitionV1 } from "@t3tools/contracts/factoryAuthoring";
+import type { FactoryBugfixProofView } from "@t3tools/contracts/factoryExecution";
+import { PROJECT_CHECKS } from "@t3tools/contracts/factoryPlugins";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -17,7 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
-import { isSqlError } from "effect/sql/SqlError";
+import * as SqlError from "effect/sql/SqlError";
 
 import { canonicalDefinitionSha256 } from "../authoring/registry/CanonicalSerializer.ts";
 import { FACTORY_FROZEN, readInstalledControlMode } from "../steering/FactoryDrainControl.ts";
@@ -837,7 +835,7 @@ const mapStoreError =
   (operation: string) =>
   (cause: unknown): ExecutionLedgerError => {
     if (isLedgerError(cause)) return cause;
-    if (isSqlError(cause)) {
+    if (SqlError.isSqlError(cause)) {
       if (String(cause.reason.cause).includes("Execution run already bound")) {
         return new ExecutionLedgerError({
           reason: "conflict",

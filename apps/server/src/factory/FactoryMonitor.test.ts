@@ -1,10 +1,10 @@
 import { assert, it } from "@effect/vitest";
+import type { ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId } from "@t3tools/contracts/factory";
 import {
-  type FactoryRequestId,
   OrchestrationV2CommandOutputError,
   type OrchestrationV2StoredEvent,
-  type ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import {
   FACTORY_WAIT_THRESHOLDS,
   factoryActivityViewAt,
@@ -13,7 +13,7 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Sink from "effect/Sink";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";

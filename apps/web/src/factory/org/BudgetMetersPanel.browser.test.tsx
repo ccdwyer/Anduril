@@ -1,17 +1,18 @@
 import "../../index.css";
 import {
-  FactoryRequestId,
-  FactoryRunId,
   NonNegativeInt,
-  OrgBudgetId,
   PositiveInt,
   ProjectId,
-  RunOutcomeId,
   TrimmedNonEmptyString,
-  WorkflowDefId,
+} from "@t3tools/contracts/baseSchemas";
+import { FactoryRequestId, FactoryRunId } from "@t3tools/contracts/factory";
+import { WorkflowDefId } from "@t3tools/contracts/factoryAuthoring";
+import {
+  OrgBudgetId,
+  RunOutcomeId,
   type AttributableRunOutcome,
   type BudgetUsageView,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryOrg";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 

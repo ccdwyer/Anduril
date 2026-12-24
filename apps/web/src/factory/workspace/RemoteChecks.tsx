@@ -1,9 +1,6 @@
-import {
-  type EnvironmentId,
-  ProjectId,
-  RemoteCheckCursor,
-  SteeringAuthorId,
-} from "@t3tools/contracts";
+import { type EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { RemoteCheckCursor } from "@t3tools/contracts/factoryFleet";
+import { SteeringAuthorId } from "@t3tools/contracts/factorySteering";
 import { remoteUnknownText, remoteCheckText } from "@t3tools/shared/factoryInbox";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";

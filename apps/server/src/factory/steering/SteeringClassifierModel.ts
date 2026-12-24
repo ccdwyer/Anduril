@@ -1,10 +1,12 @@
-import {
-  type FactoryIntentRevision,
-  type FactoryRequestId,
-  type FactoryStepId,
-  type SteeringClassifierVerdict,
-  type SteeringSendKind,
-} from "@t3tools/contracts";
+import type {
+  FactoryIntentRevision,
+  FactoryRequestId,
+  FactoryStepId,
+} from "@t3tools/contracts/factory";
+import type {
+  SteeringClassifierVerdict,
+  SteeringSendKind,
+} from "@t3tools/contracts/factorySteering";
 import * as NodeOS from "node:os";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -16,7 +18,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import { ChildProcessSpawner } from "effect/process";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { hasClaudeManagedMcpConfig } from "../../provider/Drivers/ClaudeHome.ts";
 import * as SteeringClassifierRunner from "./SteeringClassifierRunner.ts";

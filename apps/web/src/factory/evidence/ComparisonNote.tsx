@@ -1,5 +1,5 @@
 import { comparisonMessage } from "@t3tools/shared/factoryInbox";
-import type { FactoryCheckComparison } from "@t3tools/contracts";
+import type { FactoryCheckComparison } from "@t3tools/contracts/factoryIntake";
 import { useGT } from "gt-react";
 
 export function ComparisonNote({

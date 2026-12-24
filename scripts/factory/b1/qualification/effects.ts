@@ -4,7 +4,7 @@
  * for a request and what Steering's disposable publish fixture listed. Fabricated content and a
  * fabricated token only; the token is never recorded. Local driver output; no trial is scored.
  */
-import type { FactoryEvent } from "@t3tools/contracts";
+import type { FactoryEvent } from "@t3tools/contracts/factory";
 import * as NodeCrypto from "node:crypto";
 
 /** The fixture's MCP tool (Steering, `FactoryPublishFixtureTools.ts`). */

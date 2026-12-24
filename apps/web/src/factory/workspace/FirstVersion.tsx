@@ -2,12 +2,14 @@ import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
 import {
   type EnvironmentId,
-  type FactoryFirstVersion,
-  type FactoryFirstVersionFile,
   type ProjectId,
   TrimmedNonEmptyString,
-} from "@t3tools/contracts";
-import { AsyncResult } from "effect/reactivity";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  FactoryFirstVersion,
+  FactoryFirstVersionFile,
+} from "@t3tools/contracts/factoryPlugins";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import { part, plural, useGT } from "gt-react";
 import { memo, useContext, useId, useState } from "react";
 

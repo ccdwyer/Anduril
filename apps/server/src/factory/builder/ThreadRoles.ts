@@ -2,7 +2,7 @@ import type {
   OrchestrationV2AppThread,
   OrchestrationV2AppThreadLineage,
   OrchestrationV2CreationSource,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/orchestrationV2";
 import * as Clock from "effect/Clock";
 import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";

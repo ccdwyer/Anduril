@@ -2,8 +2,8 @@ import type {
   FactoryBoardReason,
   FactoryNeedsYouKind,
   FactoryNeedsYouRole,
-  FactoryWorkItemOperation,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryInbox";
+import type { FactoryWorkItemOperation } from "@t3tools/contracts/factoryIntake";
 import {
   type Acting,
   classifyOperation,

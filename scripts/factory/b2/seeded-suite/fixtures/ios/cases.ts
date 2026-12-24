@@ -1,4 +1,4 @@
-import { TrimmedNonEmptyString } from "@t3tools/contracts";
+import { TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 
 import type { BlindedAssertionExpectation, BlindedCaseInput } from "../../schema.ts";
 import {

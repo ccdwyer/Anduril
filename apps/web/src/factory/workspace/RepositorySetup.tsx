@@ -5,18 +5,20 @@ import { environmentThreadShells } from "../../state/threads";
 import { canMoveThreadWorkspaceAtom, openThreadWorkspaceDialog } from "../../state/threadWorkspace";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import {
+  type EnvironmentId,
+  type ProjectId,
+  TrimmedNonEmptyString,
+} from "@t3tools/contracts/baseSchemas";
+import {
   FACTORY_REPOSITORY_PLUGIN,
   PLAIN_SITE,
   PROJECT_CHECKS,
   FactoryPluginError,
   type FactoryRepositorySetup,
-  type EnvironmentId,
-  type ProjectId,
-  TrimmedNonEmptyString,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryPlugins";
 import * as Cause from "effect/Cause";
 import * as Option from "effect/Option";
-import { AsyncResult } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Schema from "effect/Schema";
 import { useGT } from "gt-react";
 import { CheckIcon } from "lucide-react";

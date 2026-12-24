@@ -1,18 +1,14 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- Collision-free UUIDs for durable slot transfer records across restarts.
 import * as NodeCrypto from "node:crypto";
 
+import type { ProjectId } from "@t3tools/contracts/baseSchemas";
+import type { FactoryRequestId, FactoryRunId, FactoryStepId } from "@t3tools/contracts/factory";
+import type { LeaseId, LeaseRecord, SlotId } from "@t3tools/contracts/factoryFleet";
 import {
   FactoryWorkflowCompError,
-  type FactoryRequestId,
-  type FactoryRunId,
-  type FactoryStepId,
-  type LeaseId,
-  type LeaseRecord,
-  type ProjectId,
   type SlotHandoffMode,
-  type SlotId,
   type WorkflowEdgeId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryWorkflows";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";

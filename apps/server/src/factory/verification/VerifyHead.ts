@@ -5,25 +5,26 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 
+import { NonNegativeInt, ProjectId, TrimmedNonEmptyString } from "@t3tools/contracts/baseSchemas";
 import {
-  CriterionId,
-  parsePersonLook,
-  parseWebExpectation,
-  type CriterionPlatform,
-  type CriterionSpec,
   FactoryIntentRevision,
   FactoryRequestId,
   FactoryRunId,
   FactoryStepId,
-  LOCAL_COORDINATOR_WORKER_ID,
-  NonNegativeInt,
-  ProjectId,
+} from "@t3tools/contracts/factory";
+import {
+  CriterionId,
+  type CriterionPlatform,
+  type CriterionSpec,
   Sha256Hex,
-  TrimmedNonEmptyString,
+} from "@t3tools/contracts/factoryEvidence";
+import {
   FactoryVerifyHeadPlatform,
   type FactoryVerifyHeadRefKind,
   type FactoryVerifyHeadRun,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/factoryExecution";
+import { LOCAL_COORDINATOR_WORKER_ID } from "@t3tools/contracts/factoryFleet";
+import { parsePersonLook, parseWebExpectation } from "@t3tools/contracts/factoryIdeation";
 import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";

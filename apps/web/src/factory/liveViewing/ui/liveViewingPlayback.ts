@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
-import type { EnvironmentId, LiveViewingFrameMeta } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { LiveViewingFrameMeta } from "@t3tools/contracts/factoryLiveViewing";
 import * as Sse from "effect/encoding/Sse";
 import { fetchLiveViewing } from "./liveViewingHttp";
 
