@@ -107,7 +107,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
         const home = yield* fs.makeTempDirectoryScoped({ prefix: "t3-uninstall-cli-test-" });
-        const baseDir = path.join(home, ".t3");
+        const baseDir = path.join(home, ".anduril");
         const entry = (version: string) =>
           path.join(baseDir, "runtime/versions", version, "anduril");
         const installed = entry("0.1.0");
@@ -119,7 +119,7 @@ it.layer(layerTest)("t3 uninstall command", (it) => {
         const launcher = path.join(binDir, "anduril");
         yield* fs.makeDirectory(binDir, { recursive: true });
         yield* fs.symlink(installed, launcher);
-        const alias = path.join(home, "alias-bin/t3");
+        const alias = path.join(home, "alias-bin/anduril");
         yield* fs.makeDirectory(path.dirname(alias), { recursive: true });
         yield* fs.symlink(launcher, alias);
         const bootServiceLayer = BootService.layer({
