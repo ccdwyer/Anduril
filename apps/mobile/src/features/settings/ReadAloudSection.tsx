@@ -1,4 +1,6 @@
 import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentMachineSymbol } from "../../components/EnvironmentMachineSymbol";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import * as Option from "effect/Option";
 import * as Speech from "expo-speech";
@@ -542,6 +544,13 @@ export function ReadAloudSection() {
                     {environments.map((environment) => (
                       <ListChoiceRow
                         key={environment.environmentId}
+                        leading={
+                          <EnvironmentMachineSymbol
+                            kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                            size={22}
+                            tintColorClassName="accent-icon-muted"
+                          />
+                        }
                         label={environment.label}
                         selected={
                           settings.provider === "local" &&

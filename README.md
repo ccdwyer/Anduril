@@ -104,7 +104,7 @@ flowchart TB
 
 The interpreter is the workflow runtime for this release. A second coordinator does not take over a live run. Optional queue, event, and snapshot services are described in [Operating the distributed Factory](docs/factory/distributed-architecture.md) and [the workflow runtime decision](docs/factory/workflow-runtime-decision.md).
 
-Control-plane providers with adapters in this repo include Claude Code, Codex, Cursor, OpenCode, Grok, Antigravity, Kiro, Pi, Muse Code, fx, and ACP agents. The factory qualification matrix names Claude Code, Codex, Grok Build, Muse Code, and Gemini. See [Providers](docs/internals/03_providers.md).
+Control-plane providers with adapters in this repo include Claude Code, Codex, Cursor, OpenCode, Grok, Antigravity, Kiro, Pi, Muse Code, fx, GitHub Copilot, and ACP agents. The factory qualification matrix names Claude Code, Codex, Grok Build, Muse Code, and Gemini. See [Providers](docs/internals/03_providers.md).
 
 ## Repository layout
 

@@ -133,7 +133,7 @@ function ProviderChoices({ id, form, view, environments, saving, change }: Edito
     }
     const { routes } = navigation.getState();
     const pages = routes
-      .slice(routes.findIndex(({ name }) => name === "AddProvider"))
+      .filter(({ name }) => name.startsWith("AddProvider"))
       .map(({ name, params }) => [name, params] as AddProviderPage);
     void askToCloseAddProvider(id, pages, question, view?.title ?? "", m);
   });
