@@ -1,3 +1,4 @@
+import { projectPanelPath } from "@t3tools/client-runtime/project-entry-path";
 import { Button } from "../../components/ui/Button";
 import { Notice } from "../../components/ui/Notice";
 import { QuestionAttachments } from "./QuestionAttachments";
@@ -115,7 +116,7 @@ function QuestionText(props: {
       environmentId: String(props.environmentId),
       threadId: String(props.threadId),
       path: fileRoutePathSegments(
-        resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path,
+        projectPanelPath(resolveWorkspaceRelativeFilePath(props.workspaceRoot, path) ?? path),
       ),
       ...(link.line ? { line: String(link.line) } : {}),
     });

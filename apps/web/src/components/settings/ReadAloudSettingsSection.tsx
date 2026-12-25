@@ -1,4 +1,6 @@
 import { APP_BASE_NAME } from "~/branding";
+import { resolveEnvironmentMachineKind } from "@t3tools/contracts/server";
+import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { speechLanguageLabel } from "@t3tools/client-runtime/speech-model-search";
 import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { plural, part, T, useGT, useLocale, Var } from "gt-react";
@@ -44,7 +46,6 @@ import {
   CheckIcon,
   DownloadIcon,
   KeyRoundIcon,
-  MonitorIcon,
   StarIcon,
   Trash2Icon,
   UnplugIcon,
@@ -742,7 +743,13 @@ export function ReadAloudSettingsSection() {
                     <SelectValue>
                       <span className="flex min-w-0 items-center gap-2">
                         {settings.provider === "local" ? (
-                          <MonitorIcon aria-hidden className="size-4" />
+                          <EnvironmentMachineIcon
+                            aria-hidden
+                            kind={resolveEnvironmentMachineKind(
+                              selectedEnvironment?.serverConfig ?? null,
+                            )}
+                            className="size-4"
+                          />
                         ) : (
                           <SpeechProviderIcon provider={settings.provider} />
                         )}
@@ -798,7 +805,11 @@ export function ReadAloudSettingsSection() {
                             value={`local:${environment.environmentId}`}
                           >
                             <span className="flex items-center gap-2">
-                              <MonitorIcon aria-hidden className="size-4" />
+                              <EnvironmentMachineIcon
+                                aria-hidden
+                                kind={resolveEnvironmentMachineKind(environment.serverConfig)}
+                                className="size-4"
+                              />
                               {environment.label}
                             </span>
                           </SelectItem>
