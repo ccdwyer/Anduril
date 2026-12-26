@@ -241,3 +241,72 @@ describe("Spec: a Factory freeze holds what nobody typed", () => {
     );
   });
 });
+
+describe("Spec: a steer parked on a starting turn meets Factory before it is joined", () => {
+  const agent = { createdBy: "agent", creationSource: "mcp" } as const;
+  /** A person's message starts a turn; an agent's steer waits on it until the turn is ready. */
+  const parkSteer = (chat: ThreadId) => [
+    Story.runningTurn(chat, "first"),
+    Story.emit(Provider.turnCompleted(chat)),
+  ];
+  const sendWithSteer = (chat: ThreadId) =>
+    Story.when(Thread.send(chat, "second"), Thread.steer(chat, "from an agent", agent));
+  const settle = (chat: ThreadId) =>
+    Story.database(
+      "the chat's request is settled",
+      (sql) => sql`INSERT INTO factory_collab_shared (project, request, settled_through)
+        SELECT project_id, thread_id, 1 FROM orchestration_v2_projection_threads
+        WHERE thread_id = ${chat}`,
+    );
+
+  it.effect("joins it into the first prompt while nothing pauses the chat", () => {
+    const chat = Thread.ref("joined");
+    return Story.make({ name: "joined", factory: true })(
+      ...parkSteer(chat),
+      sendWithSteer(chat),
+      Story.turnStarts(chat, /^second\n\n[^]*from an agent/),
+      waits(chat, []),
+    );
+  });
+
+  for (const [kind, pause, reason] of [
+    ["frozen", (_: ThreadId) => mode("freeze"), "frozen"],
+    ["settled", settle, "settled"],
+  ] as const) {
+    it.effect(`keeps it queued behind the first prompt once the chat is ${kind}`, () => {
+      const chat = Thread.ref(kind);
+      return Story.make({ name: kind, factory: true })(
+        ...parkSteer(chat),
+        pause(chat),
+        sendWithSteer(chat),
+        Story.turnStarts(chat, "second"),
+        Story.projection(chat, (p) =>
+          assert.deepEqual(
+            p.runs.filter((run) => run.status === "queued").map((run) => run.steerWhenReadyRunId),
+            [p.runs.find((run) => run.status === "running")?.id],
+          ),
+        ),
+        Story.emit(Provider.turnCompleted(chat)),
+        waits(chat, [reason]),
+      );
+    });
+  }
+
+  it.effect("keeps it queued when Factory's state cannot be read", () => {
+    const chat = Thread.ref("unread");
+    return Story.make({ name: "unread", factory: true })(
+      ...parkSteer(chat),
+      Story.database(
+        "Factory's mode cannot be read",
+        (sql) => sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN mode TO unread`,
+      ),
+      sendWithSteer(chat),
+      Story.turnStarts(chat, "second"),
+      waits(chat, [undefined]),
+      Story.database(
+        "it can be read again",
+        (sql) => sql`ALTER TABLE factory_steering_control_changes RENAME COLUMN unread TO mode`,
+      ),
+    );
+  });
+});

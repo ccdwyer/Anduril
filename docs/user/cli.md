@@ -56,11 +56,11 @@ Start the Android emulator or make an iOS simulator available in Xcode. Review t
 
 ## Threads, projects, and workflows
 
-| Command            | Description                                                                                                                                                                                                                                           |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `anduril thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-anduril-thread). |
-| `anduril project`  | Manage projects on the host (e.g. `anduril project add <path> --track <folder>`).                                                                                                                                                                     |
-| `anduril workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                |
+| Command            | Description                                                                                                                                                                                                                                                      |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `anduril thread`   | Script threads on the host (`start`, `send`, `show`, `configure`, `settle`, `unsettle`, `list`; supports `--wait`, `--json`, `--worktree`, `--local`, `--provider`, `--model`, `--option`). See [Host scripts](./outside-agents.md#host-scripts-anduril-thread). |
+| `anduril project`  | Manage projects on the host (e.g. `anduril project add <path> --track <folder>`).                                                                                                                                                                                |
+| `anduril workflow` | Start and steer durable workflows (`start`, `list`, `show`, `resume`, `cancel`, `questions`, `signal`, `withdraw`, `hooks`, `store`). See [Workflows](./workflows.md).                                                                                           |
 
 ## Environments, auth, themes, and policy
 

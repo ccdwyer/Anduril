@@ -362,6 +362,11 @@ export class EnvironmentSupervisor extends Context.Service<
     /** Verifies the live session's HTTP origin and switches to a ready alternate route if it stopped answering. */
     readonly checkHttpOrigin?: Effect.Effect<void>;
     readonly updateEntry?: (entry: ConnectionCatalogEntry) => Effect.Effect<void>;
+    /**
+     * Resolves once the supervisor is torn down (environment replaced or removed). `state` keeps
+     * its last phase then, since publishing one would show the environment as switched off.
+     */
+    readonly closed?: Effect.Effect<void>;
   }
 >()("@t3tools/client-runtime/connection/supervisor/EnvironmentSupervisor") {}
 
@@ -417,6 +422,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     Option.none(),
   );
   const prepared = yield* SubscriptionRef.make<Option.Option<PreparedConnection>>(Option.none());
+  const closed = yield* Deferred.make<void>();
   const activeLease = yield* Ref.make<Option.Option<ConnectedLease>>(Option.none());
   const lastHttpOriginCheck = yield* Ref.make<
     { readonly session: RpcSession.RpcSession; readonly at: bigint } | undefined
@@ -425,6 +431,12 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // fresh by each attempt and check instead of being fixed at creation.
   const currentEntry = yield* Ref.make(entry);
   const currentRoutes = Ref.get(currentEntry).pipe(Effect.map(connectionRoutes));
+  const isUsableRoute = (routeId: string) =>
+    Ref.get(currentEntry).pipe(
+      Effect.map((latest) =>
+        usableRoutes(latest).some((route) => connectionRouteId(route.target) === routeId),
+      ),
+    );
   // The route that worked last connects first, so a LAN the device has left does not hold up
   // every reconnect. A better route that answers takes over beside the live session.
   const lastRouteId = yield* Ref.make(options?.initialPreferredRouteId ?? Option.none<string>());
@@ -1180,10 +1192,7 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     }
     if (next._tag === "BetterRouteAvailable") {
       if (!upgradeConnected()) return undefined;
-      const stillUsable = usableRoutes(yield* Ref.get(currentEntry)).some(
-        (route) => connectionRouteId(route.target) === next.routeId,
-      );
-      if (!stillUsable) {
+      if (!(yield* isUsableRoute(next.routeId))) {
         yield* dropReplacement;
         return undefined;
       }
@@ -1647,8 +1656,19 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
       } satisfies AttemptOutcome;
     }
 
-    const routes = yield* currentRoutes;
     const activeRouteId = connectionRouteId(active.lease.prepared.target);
+    // The route list can change while a replacement connects. Dial again at once, keeping
+    // this attempt's decision to ignore an offline report.
+    if (adopting !== undefined && !(yield* isUsableRoute(activeRouteId))) {
+      return {
+        _tag: "Interrupted",
+        established: false,
+        stable: false,
+        resetRetry: ignoreOffline,
+      } satisfies AttemptOutcome;
+    }
+
+    const routes = yield* currentRoutes;
     const activeRoute = routes.find((route) => connectionRouteId(route.target) === activeRouteId);
     const baseLease: ConnectedLease = {
       ...active.lease,
@@ -1970,7 +1990,11 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
   // Registered before the fibers below so closing the scope interrupts them first.
   // A loop still running when the queue shuts down would report that as a failure.
   yield* Effect.addFinalizer(() =>
-    Queue.shutdown(signals).pipe(Effect.andThen(dropReplacement), Effect.andThen(clearLease)),
+    Queue.shutdown(signals).pipe(
+      Effect.andThen(dropReplacement),
+      Effect.andThen(clearLease),
+      Effect.andThen(Deferred.succeed(closed, undefined)),
+    ),
   );
   // A defect in a background listener would otherwise end it for good, silently.
   // Untraced: a span here would stay open for the supervisor's whole lifetime.
@@ -2118,5 +2142,6 @@ export const make = Effect.fn("EnvironmentSupervisor.make")(function* (
     retryNow,
     checkHttpOrigin,
     updateEntry,
+    closed: Deferred.await(closed),
   });
 });

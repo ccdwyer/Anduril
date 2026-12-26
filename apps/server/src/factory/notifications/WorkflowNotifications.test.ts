@@ -743,7 +743,10 @@ const seedPersonWaits = Effect.fn("test.seedPersonWaits")(function* () {
   yield* sql`CREATE INDEX requests_pending ON orchestration_v2_projection_runtime_requests(thread_id) WHERE status='pending'`;
   yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
-  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
+  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT, application_event_version INTEGER NOT NULL DEFAULT 1)`;
+  yield* sql`CREATE INDEX idx_orchestration_events_agent_stream_sequence
+    ON orchestration_events(stream_id, sequence)
+    WHERE application_event_version = 2 AND aggregate_kind = 'thread'`;
   for (const project of ["alpha", "beta"]) {
     for (const run of ["asks", "checks"]) {
       const id = `${project}-${run}`;

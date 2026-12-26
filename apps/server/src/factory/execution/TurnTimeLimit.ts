@@ -55,7 +55,8 @@ export const turnSpanColumns = (sql: SqlClient.SqlClient) => {
       FROM orchestration_v2_projection_turn_items i
       WHERE i.thread_id=d.thread_id AND i.type='subagent') AS workSpans,
     (SELECT json_group_array(json_array(${ms(`COALESCE((SELECT e.occurred_at FROM orchestration_events e
-          WHERE e.aggregate_kind='thread' AND e.stream_id=cut.thread_id AND e.sequence<(
+          WHERE e.application_event_version=2 AND e.aggregate_kind='thread'
+            AND e.stream_id=cut.thread_id AND e.sequence<(
             SELECT MIN(s.sequence) FROM orchestration_events s WHERE s.command_id=
               'command:runtime-reconcile:startup:'||cut.thread_id||':'||cut.completed_at)
           ORDER BY e.sequence DESC LIMIT 1),cut.completed_at,next.requested_at)`)},${ms("next.requested_at")}))

@@ -78,6 +78,7 @@ export type Step =
       readonly summary: string;
       readonly write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>;
     }
+  | { readonly _tag: "FailWrites"; readonly failing: boolean }
   | { readonly _tag: "Advance"; readonly by: Duration.Input }
   | {
       readonly _tag: "Reconcile";
@@ -186,6 +187,9 @@ export const database = (
   summary: string,
   write: (sql: SqlClient.SqlClient) => Effect.Effect<unknown, SqlError.SqlError>,
 ): Step => ({ _tag: "Database", summary, write });
+
+/** While `failing`, every event write fails with SQLITE_FULL. */
+export const failWrites = (failing: boolean): Step => ({ _tag: "FailWrites", failing });
 
 export const advance = (by: Duration.Input): Step => ({ _tag: "Advance", by });
 
