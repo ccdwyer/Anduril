@@ -1451,7 +1451,7 @@ it.effect("shows the builder's open question and when its turn runs out of time"
     yield* sql`CREATE TABLE orchestration_v2_projection_runtime_requests(runtime_request_id TEXT, thread_id TEXT, kind TEXT, status TEXT, created_at TEXT, resolved_at TEXT, payload_json TEXT)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
     yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
-    yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
+    yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT, application_event_version INTEGER NOT NULL DEFAULT 1)`;
     yield* sql`INSERT INTO factory_work_items(work_item_id,project_id,source,incident_key,occurrence_key,trigger_kind,
       idempotency_key,redacted_summary,payload_digest_sha256,redacted_field_count,severity,first_seen_at_ms,
       last_seen_at_ms,occurrence_count,request_id,created_at_ms,updated_at_ms)

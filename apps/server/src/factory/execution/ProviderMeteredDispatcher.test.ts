@@ -5286,7 +5286,7 @@ const turnRecordTables = Effect.fn("turnRecordTables")(function* () {
   yield* sql`CREATE TABLE orchestration_v2_projection_turn_items(turn_item_id TEXT PRIMARY KEY,
     thread_id TEXT, type TEXT, status TEXT, updated_at TEXT, payload_json TEXT)`;
   yield* sql`CREATE TABLE orchestration_v2_projection_runs(run_id TEXT, thread_id TEXT, requested_at TEXT, completed_at TEXT, payload_json TEXT)`;
-  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT)`;
+  yield* sql`CREATE TABLE orchestration_events(sequence INTEGER PRIMARY KEY, aggregate_kind TEXT, stream_id TEXT, occurred_at TEXT, command_id TEXT, application_event_version INTEGER NOT NULL DEFAULT 1)`;
 });
 const manyQuestions = Array.from({ length: 40 }, (_, i) => [
   [10 + 30 * i, "ask", `q${i}`] as const,
@@ -5699,14 +5699,14 @@ it.effect.each<{
       yield* sql`UPDATE orchestration_v2_projection_runs SET completed_at=${now} WHERE completed_at IS NULL`;
       yield* sql`UPDATE orchestration_v2_projection_runtime_requests SET status='cancelled',resolved_at=${now}
         WHERE status='pending' AND runtime_request_id<>'open'`;
-      yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id)
-        VALUES ('thread','thread',${now},${`command:runtime-reconcile:${trigger}:thread:${now}`})`;
+      yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id,application_event_version)
+        VALUES ('thread','thread',${now},${`command:runtime-reconcile:${trigger}:thread:${now}`},2)`;
     });
     const play = Effect.fnUntraced(function* (event: RestartEvent[1]) {
       const now = yield* iso;
       if (event === "output")
-        yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id)
-          VALUES ('thread','thread',${now},'provider')`;
+        yield* sql`INSERT INTO orchestration_events(aggregate_kind,stream_id,occurred_at,command_id,application_event_version)
+          VALUES ('thread','thread',${now},'provider',2)`;
       if (event === "ask")
         yield* sql`INSERT INTO orchestration_v2_projection_runtime_requests VALUES ('q','thread','user_input','pending',
           ${now},NULL,'{"responseCapability":{"type":"live"}}')`;
