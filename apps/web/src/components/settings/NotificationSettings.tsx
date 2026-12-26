@@ -1,30 +1,17 @@
-import { settlePromise } from "@t3tools/client-runtime/state/runtime";
 import { useGT, useMessages } from "gt-react";
-import { useSyncExternalStore } from "react";
 
-import {
-  hasDesktopNotifications,
-  hasNotificationSound,
-  NOTIFICATION_MODE_LABELS,
-  readNotificationAccess,
-  subscribeNotificationAccess,
-  unlockNotificationAudio,
-} from "../../threadNotifications";
+import { hasDesktopNotifications, NOTIFICATION_MODE_LABELS } from "../../threadNotifications";
 import { Button } from "../ui/button";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SettingsRow } from "./settingsLayout";
 import { useSearchableSetting } from "./settingsSearch";
-import { useScopedSettings, useUpdateScopedSettings } from "./useScopedSettings";
+import { useNotificationMode } from "./useNotificationMode";
 
 export function NotificationSettings() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
   const m = useMessages();
-  const mode = useScopedSettings((settings) => settings.notificationMode);
-  const updateSettings = useUpdateScopedSettings();
-  const access = useSyncExternalStore(subscribeNotificationAccess, readNotificationAccess);
-  // The answer arrives through `access`. A person can also leave the browser's question open.
-  const ask = () => void settlePromise(() => Notification.requestPermission());
+  const { mode, setMode, access, ask } = useNotificationMode();
 
   return (
     <SettingsRow
@@ -63,9 +50,7 @@ export function NotificationSettings() {
               value !== "notifications-and-sound"
             )
               return;
-            if (hasNotificationSound(value)) unlockNotificationAudio();
-            updateSettings({ notificationMode: value });
-            if (hasDesktopNotifications(value) && access === "ask") ask();
+            setMode(value);
           }}
         >
           <SelectTrigger size="sm" className="w-full sm:w-56" aria-label={gt`Thread notifications`}>

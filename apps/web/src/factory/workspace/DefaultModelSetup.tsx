@@ -80,7 +80,7 @@ export function DefaultModelSetup({
     !!target && (!current || keyOf(target) !== keyOf(current) || effort !== current.effort);
   const payer = target && signedIn.find((p) => p.models.some((m) => m.slug === target.model));
   const account = payer?.auth.email;
-  const signIn = payer && !account ? providerAuthLabel(payer.auth) : undefined;
+  const signIn = payer && !account ? providerAuthLabel(payer) : undefined;
 
   const save = async () => {
     if (!target || status === "saving") return;
