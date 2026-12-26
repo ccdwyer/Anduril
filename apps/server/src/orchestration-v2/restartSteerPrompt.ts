@@ -54,6 +54,11 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
     readonly promptText: string;
     readonly attachments: ReadonlyArray<ChatAttachment>;
     readonly session: ProviderAdapterSessionRuntime;
+    /** True for a steer that must stay queued now; it and the steers behind it are not joined. */
+    readonly held?: (
+      queued: OrchestrationV2Run,
+      message: OrchestrationV2ConversationMessage,
+    ) => Effect.Effect<boolean>;
   }) {
     const { run, session } = input;
     const store = yield* ProjectionStore.ProjectionStoreV2;
@@ -101,6 +106,7 @@ export const joinWaitingSteers = Effect.fn("ProviderTurnStartService.joinWaiting
         getProviderAttachmentLimitError(files) !== undefined
       )
         break;
+      if (input.held !== undefined && (yield* input.held(queued, message))) break;
       promptText = joined;
       attachments = files;
       previous = message;

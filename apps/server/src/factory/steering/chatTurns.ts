@@ -3,6 +3,7 @@ import type {
   OrchestrationV2ConversationMessage,
   OrchestrationV2Run,
 } from "@t3tools/contracts/orchestrationV2";
+import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -11,6 +12,8 @@ import type * as SqlError from "effect/sql/SqlError";
 import { BUILDER_UNMETERED_TURN, isBuilderThread } from "../builder/BuilderSessions.ts";
 import { requestPause } from "../collaboration/RequestSettled.ts";
 import { buildsDecision, buildsOffMessage } from "../execution/BuildsSwitch.ts";
+import { isMeteredRun } from "../execution/DispatchIdentity.ts";
+import { isBufferedProviderNotification } from "../../orchestration-v2/NotificationMailbox.ts";
 import { TEAM_REQUEST_WORKFLOW, WORKFLOW_TURN_ID } from "../../workflows/WorkflowAgents.ts";
 import {
   CONTROLS_UNREADABLE,
@@ -185,7 +188,7 @@ type QueuePause = Pick<OrchestrationV2Run, "queueHeld" | "queueHeldReason">;
  * How a message is paused now that it is next in the queue, or null if it may start. Sending it
  * was judged before a freeze, a deferral or an owner that came while it waited.
  */
-export const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(function* (
+const waitingMessagePause = Effect.fn("Factory.waitingMessagePause")(function* (
   message: TurnMessage,
   projectId: string,
 ) {
@@ -256,6 +259,32 @@ export const QUEUED_BY_FACTORY =
 
 /** The pause when the look itself failed. */
 export const UNCHECKED_PAUSE: QueuePause = { queueHeld: true, queueHeldReason: "unchecked" };
+
+/** Whether Factory runs here. A setting that cannot be read counts as on. */
+export const factoryOn = Config.Boolean("T3CODE_FACTORY").pipe(
+  Config.withDefault(false),
+  Effect.orElseSucceed(() => true),
+);
+
+/**
+ * How a queued message is paused at the moment it would reach the agent, or null to deliver it.
+ * It was judged when it was sent; Factory may have been frozen since.
+ */
+export const queuedMessagePause = Effect.fn("Factory.queuedMessagePause")(
+  function* (
+    { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
+    runId: string,
+    message: OrchestrationV2ConversationMessage,
+  ) {
+    // It only replays what the CLI already wrote.
+    if (isBufferedProviderNotification(message)) return null;
+    if (!(yield* factoryOn)) return null;
+    // Factory holds its own priced turns itself, and nobody could resume one.
+    if (yield* isMeteredRun(yield* SqlClient.SqlClient, projectId, id, runId)) return null;
+    return yield* waitingMessagePause({ ...message, messageId: message.id }, projectId);
+  },
+  Effect.orElseSucceed(() => UNCHECKED_PAUSE),
+);
 
 /** Kept in the chat, so it tells the past: the reason may be over when somebody reads it. */
 const ENDED_BECAUSE = {

@@ -158,7 +158,6 @@ import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
-import * as Config from "effect/Config";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FiberMap from "effect/FiberMap";
@@ -247,6 +246,7 @@ import {
 import { factoryArchiveRefusal } from "../factory/concurrency/FactoryArchiveGuard.ts";
 import {
   chatTurnRefusal,
+  factoryOn,
   idleMessagePause,
   inheritedPause,
   isPassingWorkflowRefusal,
@@ -255,7 +255,7 @@ import {
   uncheckedTurnRefusal,
   UNCHECKED_PAUSE,
   QUEUED_BY_FACTORY,
-  waitingMessagePause,
+  queuedMessagePause as factoryQueuedMessagePause,
   workflowTurnRefusal,
 } from "../factory/steering/chatTurns.ts";
 import { withCommandMetrics } from "../observability/Metrics.ts";
@@ -2138,10 +2138,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   // With the factory on, a new thread's role is written later in the same command, so every thread
   // gets one; with it off, only an existing builder row does.
   const factoryDatabase = yield* SqlClient.SqlClient;
-  const factoryOn = Effect.gen(function* () {
-    const enabled = yield* Config.Boolean("T3CODE_FACTORY").pipe(Config.withDefault(false));
-    return enabled;
-  }).pipe(Effect.orElseSucceed(() => true));
   const ownsSession = (threadId: ThreadId) =>
     Effect.flatMap(factoryOn, (enabled) =>
       enabled
@@ -2202,23 +2198,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         Effect.orElseSucceed(() => uncheckedTurnRefusal(command)),
       ),
   );
-  // A message was judged when it was sent; Factory may have been frozen since.
-  const queuedMessagePause = Effect.fn("Orchestrator.queuedMessagePause")(
-    function* (
-      { id, projectId }: Pick<OrchestrationV2AppThread, "id" | "projectId">,
-      runId: RunId,
-      message: OrchestrationV2ConversationMessage,
-    ) {
-      // It only replays what the CLI already wrote.
-      if (isBufferedProviderNotification(message)) return null;
-      if (!(yield* factoryOn)) return null;
-      // Factory holds its own priced turns itself, and nobody could resume one.
-      if (yield* isMeteredRun(factoryDatabase, projectId, id, runId)) return null;
-      return yield* waitingMessagePause({ ...message, messageId: message.id }, projectId);
-    },
-    Effect.provideService(SqlClient.SqlClient, factoryDatabase),
-    Effect.orElseSucceed(() => UNCHECKED_PAUSE),
-  );
+  const queuedMessagePause = (...args: Parameters<typeof factoryQueuedMessagePause>) =>
+    factoryQueuedMessagePause(...args).pipe(
+      Effect.provideService(SqlClient.SqlClient, factoryDatabase),
+    );
   const idlePause = Effect.fn("Orchestrator.idlePause")(
     function* (
       command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
