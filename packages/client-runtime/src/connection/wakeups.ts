@@ -3,6 +3,8 @@ import type * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import type * as Stream from "effect/Stream";
 
+import type { AppStateSource } from "../rpc/backgroundActivity.ts";
+
 export type ConnectionWakeup =
   | "application-active"
   | "application-active-probe"
@@ -49,6 +51,8 @@ export class ConnectionWakeups extends Context.Service<
     readonly changes: Stream.Stream<ConnectionWakeup>;
     /** Whether someone can see the app now. Clients without the signal are treated as hidden. */
     readonly isApplicationVisible?: Effect.Effect<boolean>;
+    /** Absent on web and desktop, which count as open for as long as they run. */
+    readonly appState?: AppStateSource;
   }
 >()("@t3tools/client-runtime/connection/wakeups/ConnectionWakeups") {}
 

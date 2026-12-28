@@ -40,6 +40,7 @@ const removed = [
   "provider_auto_update_releases",
   "provider_session_runtime",
   "scheduled_task_webhook_pending",
+  "launch_notices",
   "task_folders",
   "workflow_hooks",
   "workflow_mail",

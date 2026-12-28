@@ -10,7 +10,8 @@ export function workspaceConnectionStatusPresentation(
   state: WorkspaceState,
   resolve = mSource,
   syncingRows = false,
+  quietSync = false,
 ) {
   if (workspaceNeedsUpdate(state)) return null;
-  return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows);
+  return Workspace.workspaceConnectionStatusPresentation(state, resolve, syncingRows, quietSync);
 }

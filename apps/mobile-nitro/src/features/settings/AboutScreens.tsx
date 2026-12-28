@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
@@ -119,18 +120,25 @@ export function AboutScreen() {
       </GroupedSection>
       {presentations.size === 0 ? null : (
         <GroupedSection title={m(msg("Environments"))}>
-          {[...presentations.entries()].map(([environmentId, presentation]) => (
-            <GroupedRow
-              key={environmentId}
-              icon="server.rack"
-              title={presentation.entry.target.label}
-              detail={
-                presentation.serverConfig === null
-                  ? m(msg("Not connected"))
-                  : `T3 Code ${presentation.serverConfig.environment.serverVersion}`
-              }
-            />
-          ))}
+          {[...presentations.entries()].map(([environmentId, presentation]) => {
+            const version = presentation.serverConfig?.environment.serverVersion;
+            const connected = presentation.connection.phase === "connected";
+            return (
+              <GroupedRow
+                key={environmentId}
+                icon="server.rack"
+                title={presentation.entry.target.label}
+                {...(version !== undefined && !connected
+                  ? { subtitle: m(msg`Last known host version ${{ version }}`) }
+                  : {
+                      detail:
+                        version === undefined
+                          ? m(msg("Not connected"))
+                          : `${APP_DISPLAY_NAME} ${version}`,
+                    })}
+              />
+            );
+          })}
         </GroupedSection>
       )}
     </SettingsPage>

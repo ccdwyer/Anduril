@@ -20,6 +20,7 @@ export type AppLink =
     }
   | { readonly kind: "chats" }
   | { readonly kind: "usage" }
+  | { readonly kind: "wrapped" }
   | { readonly kind: "workflows" }
   | { readonly kind: "workflow-run"; readonly environmentId: string; readonly runId: string }
   /** The web's Factory address: a project's work, or one request in it. */
@@ -281,6 +282,8 @@ export function parseAppLink(href: string): AppLink | null {
       const promptSearch = promptLinkSearchFromQuery(query);
       return promptSearch ? { kind: "new-chat", promptSearch } : { kind: "new-chat" };
     }
+    case "wrapped":
+      return segments.length === 1 ? { kind: "wrapped" } : null;
     case "workflows": {
       if (segments.length === 1) {
         const environmentId = query.get("env");
