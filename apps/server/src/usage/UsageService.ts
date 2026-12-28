@@ -404,7 +404,7 @@ export const make = Effect.gen(function* () {
       return { t3Sessions, t3ProviderSessions };
     }),
     Effect.catchCause((cause) =>
-      Effect.logWarning("Could not read which sessions T3 Code ran", cause).pipe(Effect.as({})),
+      Effect.logWarning("Could not read which sessions Anduril ran", cause).pipe(Effect.as({})),
     ),
     Effect.withSpan("UsageService.readT3Sessions"),
   );

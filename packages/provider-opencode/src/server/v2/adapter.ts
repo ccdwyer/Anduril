@@ -2675,7 +2675,7 @@ export const make = Effect.fn("OpenCode2Adapter.make")(function* (instanceId: Pr
           Effect.catch((cause) => {
             instructions.sessions.delete(sessionId);
             return Effect.logWarning(
-              "Could not give an OpenCode subagent T3 Code's instructions.",
+              "Could not give an OpenCode subagent Anduril's instructions.",
               cause,
             );
           }),

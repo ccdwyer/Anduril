@@ -355,7 +355,7 @@ export default async function t3McpExtension(pi: ExtensionAPI) {
   // next input only, and only if no other extension changed its length, or it could hide a skill.
   let inlineContext: { length: number; promptLength: number } | undefined;
   pi.registerCommand(piMcpConfig.INLINE_CONTEXT_COMMAND, {
-    description: "Tell T3 Code's skill loader how much of the next prompt is earlier conversation",
+    description: "Tell Anduril's skill loader how much of the next prompt is earlier conversation",
     handler: async (args) => {
       const [length = 0, promptLength = 0] = args.trim().split(" ").map(Number);
       inlineContext = { length, promptLength };

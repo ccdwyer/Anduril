@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
@@ -131,7 +132,9 @@ export function AboutScreen() {
                   ? { subtitle: m(msg`Last known host version ${{ version }}`) }
                   : {
                       detail:
-                        version === undefined ? m(msg("Not connected")) : `T3 Code ${version}`,
+                        version === undefined
+                          ? m(msg("Not connected"))
+                          : `${APP_DISPLAY_NAME} ${version}`,
                     })}
               />
             );
