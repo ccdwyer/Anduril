@@ -1,4 +1,5 @@
 import { assert, describe, it } from "@effect/vitest";
+import { APP_REVERSE_DNS } from "@t3tools/contracts/appIdentity";
 import { DESKTOP_UPDATE_RESTART_MARKER_FILE } from "@t3tools/contracts/desktopBootstrap";
 import { DesktopUpdateStateSchema } from "@t3tools/contracts/ipc";
 import * as Deferred from "effect/Deferred";
@@ -850,7 +851,7 @@ describe("DesktopUpdates", () => {
   // regression: #20103 Squirrel.Mac renamed the app on a channel switch and could not relaunch it
   it.effect("keeps the installed macOS app name when installing an update", () => {
     const harness = makeHarness();
-    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/com.t3tools.t3code.ShipIt/ShipItState.plist`;
+    const statePath = `/tmp/t3-desktop-updates-home-${process.pid}/Library/Caches/${APP_REVERSE_DNS}.ShipIt/ShipItState.plist`;
     const staged = {
       targetBundleURL: "file:///Applications/T3%20Code%20(Nightly).app/",
       launchAfterInstallation: false,

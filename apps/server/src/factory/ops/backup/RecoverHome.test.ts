@@ -184,11 +184,12 @@ const decisions = {
     factory_steering_stops
     factory_steering_frozen_effects
   `,
-  "Disable notifications and schedules, discard pending webhooks": `
+  "Disable notifications and schedules, discard pending webhooks and launch notices": `
     factory_notification_events
     factory_notification_policies
     scheduled_tasks
     scheduled_task_webhook_pending
+    launch_notices
   `,
   "Cancel effects and live turns, dispose child completions, sever provider bindings": `
     provider_session_runtime

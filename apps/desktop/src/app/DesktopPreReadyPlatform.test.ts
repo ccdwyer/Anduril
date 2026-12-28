@@ -232,7 +232,7 @@ describe("DesktopPreReadyPlatform", () => {
         const entryPath = writeFileSyncMock.mock.calls.find(([path]) =>
           path.endsWith(".desktop"),
         )?.[0];
-        assert.equal(entryPath, "/home/alice/.local/share/applications/com.t3tools.T3Code.desktop");
+        assert.equal(entryPath, "/home/alice/.local/share/applications/dev.anduril.app.desktop");
       }),
     ).pipe(Effect.ensuring(Effect.sync(() => vi.unstubAllEnvs())));
   });

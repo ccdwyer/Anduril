@@ -91,6 +91,7 @@ export function pauseRestoredState(
     UPDATE scheduled_tasks SET enabled=0,webhook_token=NULL,webhook_secret=NULL,next_run_at=NULL,
       pending_outcome_thread_id=NULL,pending_outcome_message_id=NULL,last_run_queued=0;
     DELETE FROM scheduled_task_webhook_pending;
+    DELETE FROM launch_notices;
     DELETE FROM workflow_hooks;
     DELETE FROM workflow_mail;
     DELETE FROM workflow_pool_places;
