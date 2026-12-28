@@ -55,3 +55,28 @@ export function makeDisplayMediaPicker(
     }
   };
 }
+
+/** The picker answers a main-process request, so it cannot use the renderer's in-app menu. */
+export const chooseFromNativeMenu =
+  (window: Electron.BrowserWindow) =>
+  (items: readonly ContextMenuItem[]): Promise<string | undefined> =>
+    new Promise((resolve) => {
+      let done = false;
+      const finish = (id: string | undefined) => {
+        if (done) return;
+        done = true;
+        resolve(id);
+      };
+      const template = items.flatMap((item): Electron.MenuItemConstructorOptions[] => [
+        ...(item.separatorBefore === true ? [{ type: "separator" as const }] : []),
+        { label: item.label, enabled: item.disabled !== true, click: () => finish(item.id) },
+      ]);
+      try {
+        Electron.Menu.buildFromTemplate(template).popup({
+          window,
+          callback: () => finish(undefined),
+        });
+      } catch {
+        finish(undefined);
+      }
+    });

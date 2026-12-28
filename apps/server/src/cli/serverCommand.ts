@@ -7,6 +7,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
+import * as References from "effect/References";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
@@ -142,33 +143,36 @@ export const runUntilAsked = <A, E, R, E2, R2>(
       ).pipe(Effect.flatMap((restart) => (restart ? again : Effect.void)));
 
 // Untraced: a span that lasts the whole process would parent everything the server does.
-const runServerCommand = Effect.fnUntraced(function* (
-  flags: CliServerFlags,
-  options?: ServerCommandOptions,
-) {
-  const restarted = takeRestartNote();
-  if (restarted === "unreadable")
-    return yield* new CliError.UserError({
-      cause: "The restart notes could not be read.",
-      userMessage: `${APP_CLI_NAME} could not read its restart notes. Your setting is saved. Start it again the way you did before.`,
-    });
-  const handedOn: HandedOn = { environment: { ...process.env } };
-  const start = startServer(flags, options, restarted, handedOn);
-  const undo = restarted?.undo;
-  if (restarted === undefined || undo === undefined) return yield* start;
-  return yield* start.pipe(
-    Effect.catchCause(
-      Effect.fnUntraced(function* (cause) {
-        if (isServerReady() || Cause.hasInterruptsOnly(cause))
-          return yield* Effect.failCause(cause);
-        yield* Effect.logError("The server did not start with the new setting", cause);
-        yield* (yield* terminalChecks(restarted.home)).save(undo ?? undefined);
-        yield* Console.log("The new setting was put back. Starting again without it.");
-        return yield* startAgain(restarted.home, handedOn, { port: restarted.port, failed: true });
-      }),
-    ),
-  );
-});
+const runServerCommand = Effect.fnUntraced(
+  function* (flags: CliServerFlags, options?: ServerCommandOptions) {
+    const restarted = takeRestartNote();
+    if (restarted === "unreadable")
+      return yield* new CliError.UserError({
+        cause: "The restart notes could not be read.",
+        userMessage: `${APP_CLI_NAME} could not read its restart notes. Your setting is saved. Start it again the way you did before.`,
+      });
+    const handedOn: HandedOn = { environment: { ...process.env } };
+    const start = startServer(flags, options, restarted, handedOn);
+    const undo = restarted?.undo;
+    if (restarted === undefined || undo === undefined) return yield* start;
+    return yield* start.pipe(
+      Effect.catchCause(
+        Effect.fnUntraced(function* (cause) {
+          if (isServerReady() || Cause.hasInterruptsOnly(cause))
+            return yield* Effect.failCause(cause);
+          yield* Effect.logError("The server did not start with the new setting", cause);
+          yield* (yield* terminalChecks(restarted.home)).save(undo ?? undefined);
+          yield* Console.log("The new setting was put back. Starting again without it.");
+          return yield* startAgain(restarted.home, handedOn, {
+            port: restarted.port,
+            failed: true,
+          });
+        }),
+      ),
+    );
+  },
+  Effect.provideService(References.LogToStderr, false),
+);
 
 const startServer = Effect.fnUntraced(function* (
   flags: CliServerFlags,

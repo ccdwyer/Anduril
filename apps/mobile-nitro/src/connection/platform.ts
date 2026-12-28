@@ -117,6 +117,7 @@ const applicationActiveChanges = Stream.callback<
 
 const layerWakeups = Wakeups.layer({
   isApplicationVisible: Effect.sync(() => currentAppState() === "active"),
+  appState: { current: currentAppState, onChange: onAppStateChange },
   changes: Stream.mergeAll(
     [
       applicationActiveChanges,

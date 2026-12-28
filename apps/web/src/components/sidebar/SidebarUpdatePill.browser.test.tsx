@@ -76,6 +76,7 @@ vi.mock("./useUpdateEverything", async () => {
         rows: mocks.rows,
         machines: [],
         restarts: mocks.restarts,
+        uncheckedProvidersNote: null,
       };
     },
   };
