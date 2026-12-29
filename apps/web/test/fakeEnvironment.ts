@@ -263,6 +263,7 @@ export interface FakeThread {
   readonly issues?: OrchestrationV2ThreadShell["issues"];
   readonly pullRequests?: OrchestrationV2ThreadShell["pullRequests"];
   readonly tags?: OrchestrationV2ThreadShell["tags"];
+  readonly pendingBackgroundTasks?: OrchestrationV2ThreadShell["pendingBackgroundTasks"];
   /** Makes this a thread a linked environment's agent started, delegated from that thread. */
   readonly linkOrigin?: OrchestrationV2ThreadShell["linkOrigin"];
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
@@ -317,6 +318,9 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
     ...(thread.issues === undefined ? {} : { issues: thread.issues }),
     ...(thread.pullRequests === undefined ? {} : { pullRequests: thread.pullRequests }),
     ...(thread.tags === undefined ? {} : { tags: thread.tags }),
+    ...(thread.pendingBackgroundTasks === undefined
+      ? {}
+      : { pendingBackgroundTasks: thread.pendingBackgroundTasks }),
     ...(thread.linkOrigin === undefined ? {} : { linkOrigin: thread.linkOrigin }),
     ...(thread.delegatedFrom === undefined ? {} : { delegatedFrom: thread.delegatedFrom }),
     lineage: {

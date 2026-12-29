@@ -1165,7 +1165,7 @@ it.live.each([
       assert.equal(row?.role, role);
       const launch = yield* Effect.result(launchRole(launched.threadId));
       if (role === "builder") {
-        assert.deepStrictEqual(launch, Result.succeed("builder"));
+        assert.deepStrictEqual(launch, Result.succeed("builder" as const));
       } else {
         assert.isTrue(Result.isFailure(launch) && launch.failure.reason === "role_missing");
       }

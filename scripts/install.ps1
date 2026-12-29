@@ -22,6 +22,8 @@ $repo = if ($env:ANDURIL_REPOSITORY) { $env:ANDURIL_REPOSITORY } else { "ccdwyer
 $baseUrl = if ($env:ANDURIL_RELEASE_BASE_URL) { $env:ANDURIL_RELEASE_BASE_URL.TrimEnd("/") } else { "https://github.com/$repo/releases/download" }
 $t3Home = if ($env:ANDURIL_HOME) { $env:ANDURIL_HOME } else { Join-Path $HOME ".anduril" }
 $binDir = if ($env:ANDURIL_INSTALL_BIN_DIR) { $env:ANDURIL_INSTALL_BIN_DIR } else { Join-Path $HOME ".local\bin" }
+# Expands `~` and makes the path absolute: .NET calls and anduril.cmd take it literally, cmdlets do not.
+$t3Home = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($t3Home)
 # Absolute, so PATH never gets a folder that changes with the working directory.
 $binDir = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($binDir)
 

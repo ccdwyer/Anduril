@@ -467,8 +467,12 @@ const formatNodePtyProbeFailureReason = (exitCode: number): string | null =>
 
 // Capture login-shell PATH because the server launches provider CLIs by name.
 const RESOLVED_PATH_LINE = `printf 'resolvedPath:%s\\n' "$PATH"`;
+const APP_HOME_ENV = `${APP_ENV_PREFIX}HOME`;
+// A profile can export a quoted `~`, which no shell expands.
+export const EXPAND_T3_HOME_LINE = `case "\${${APP_HOME_ENV}:-}" in "~" | "~/"*) ${APP_HOME_ENV}="$HOME\${${APP_HOME_ENV}#"~"}" ;; esac`;
 // wsl.exe --exec skips the profile, so the server only sees a profile-exported ANDURIL_HOME if passed on.
-const T3_HOME_LINE = `printf 't3Home:%s\\n' "\${${APP_ENV_PREFIX}HOME:-}"`;
+const T3_HOME_LINE = `${EXPAND_T3_HOME_LINE}
+printf 't3Home:%s\\n' "\${${APP_HOME_ENV}:-}"`;
 
 const NODE_PTY_PROBE_SCRIPT = (
   linuxServerDir: string,

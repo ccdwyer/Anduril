@@ -491,7 +491,6 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
       assert.isTrue(Exit.isFailure(fileDevZeroExit));
 
       const envKey = "T3_FACTORY_TENANT_SECRET_ORG_RPC_DEFAULT_REF";
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- Test sets temporary env var to verify allowlisted env: secret ref resolution.
       process.env[envKey] = "resolved-secret-value-from-env-001";
       try {
         const rotated = yield* rpc.rotateCredential(
@@ -505,7 +504,6 @@ describe("OrgRpc (all 8 FACTORY_ORG_WS_METHODS)", () => {
         assert.strictEqual(rotated.credential.version, 1);
         assert.strictEqual(rotated.credential.status, "active");
       } finally {
-        // oxlint-disable-next-line effecttsgo/process-env-in-effect -- Clean up temporary test env var.
         delete process.env[envKey];
       }
     }).pipe(

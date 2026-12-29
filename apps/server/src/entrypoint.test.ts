@@ -7,7 +7,7 @@ import * as NodeSqlite from "node:sqlite";
 import * as NodeURL from "node:url";
 
 import * as HostProcess from "@t3tools/shared/HostProcess";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, it, onTestFinished } from "vite-plus/test";
 
 import { APP_CLI_NAME, APP_SLUG } from "@t3tools/contracts/appIdentity";
 import { BOOT_SERVICE_UNIT_FILE, renderBootServiceUnit } from "./cloud/bootService.ts";
@@ -17,7 +17,11 @@ import { symlinksSupported } from "@t3tools/shared/testing/symlinks";
 const binPath = NodeURL.fileURLToPath(new URL("./bin.ts", import.meta.url));
 const isLinux = HostProcess.Platform.defaultValue() === "linux";
 
-const makeTempDir = () => NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-entrypoint-test-"));
+const makeTempDir = () => {
+  const dir = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-entrypoint-test-"));
+  onTestFinished(() => NodeFS.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 describe("isEntrypoint", () => {
   it("matches the entrypoint path when the runtime has no import.meta.main", () => {
@@ -57,51 +61,47 @@ describe("isEntrypoint", () => {
 
   it.skipIf(!isLinux)("sets /proc/<pid>/comm without overwriting /proc/<pid>/cmdline", () => {
     const dir = makeTempDir();
-    try {
-      const probePath = NodePath.join(dir, "probe.mjs");
-      const outputPath = NodePath.join(dir, "proc.json");
-      NodeFS.writeFileSync(
-        probePath,
-        [
-          'import * as NodeFS from "node:fs";',
-          'process.on("exit", () => {',
-          "  NodeFS.writeFileSync(",
-          "    process.env.T3_ENTRYPOINT_PROBE_OUT,",
-          "    JSON.stringify({",
-          '      comm: NodeFS.readFileSync(`/proc/${process.pid}/comm`, "utf8").trim(),',
-          '      cmdline: NodeFS.readFileSync(`/proc/${process.pid}/cmdline`, "utf8")',
-          '        .split("\\0")',
-          "        .filter((arg) => arg.length > 0),",
-          "    }),",
-          "  );",
-          "});",
-        ].join("\n"),
-      );
+    const probePath = NodePath.join(dir, "probe.mjs");
+    const outputPath = NodePath.join(dir, "proc.json");
+    NodeFS.writeFileSync(
+      probePath,
+      [
+        'import * as NodeFS from "node:fs";',
+        'process.on("exit", () => {',
+        "  NodeFS.writeFileSync(",
+        "    process.env.T3_ENTRYPOINT_PROBE_OUT,",
+        "    JSON.stringify({",
+        '      comm: NodeFS.readFileSync(`/proc/${process.pid}/comm`, "utf8").trim(),',
+        '      cmdline: NodeFS.readFileSync(`/proc/${process.pid}/cmdline`, "utf8")',
+        '        .split("\\0")',
+        "        .filter((arg) => arg.length > 0),",
+        "    }),",
+        "  );",
+        "});",
+      ].join("\n"),
+    );
 
-      const cliArgs = ["serve", "--host", "127.0.0.1", "--port", "3773", "--help"];
-      const result = NodeChildProcess.spawnSync(
-        process.execPath,
-        ["--import", NodeURL.pathToFileURL(probePath).href, binPath, ...cliArgs],
-        {
-          encoding: "utf8",
-          env: {
-            ...process.env,
-            T3_ENTRYPOINT_PROBE_OUT: outputPath,
-          },
+    const cliArgs = ["serve", "--host", "127.0.0.1", "--port", "3773", "--help"];
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      ["--import", NodeURL.pathToFileURL(probePath).href, binPath, ...cliArgs],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          T3_ENTRYPOINT_PROBE_OUT: outputPath,
         },
-      );
+      },
+    );
 
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
-      const proc = JSON.parse(NodeFS.readFileSync(outputPath, "utf8")) as {
-        comm: string;
-        cmdline: string[];
-      };
-      expect(proc.comm).toBe(APP_CLI_NAME);
-      expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
-      expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+    const proc = JSON.parse(NodeFS.readFileSync(outputPath, "utf8")) as {
+      comm: string;
+      cmdline: string[];
+    };
+    expect(proc.comm).toBe(APP_CLI_NAME);
+    expect(proc.cmdline.slice(-cliArgs.length - 1)).toEqual([binPath, ...cliArgs]);
+    expect(proc.cmdline.join(" ")).toMatch(/ serve --host 127\.0\.0\.1 --port \d+/);
   });
 });
 
@@ -109,87 +109,75 @@ describe("t3 CLI", () => {
   // regression: #62813
   it.skipIf(!isLinux)("doctor restarts the service when its terminal hangs up", () => {
     const dir = makeTempDir();
-    try {
-      const baseDir = NodePath.join(dir, `${APP_SLUG}-home`);
-      const stateDir = NodePath.join(baseDir, "userdata");
-      const binDir = NodePath.join(dir, "bin");
-      const unitPath = NodePath.join(dir, ".config", "systemd", "user", BOOT_SERVICE_UNIT_FILE);
-      const calls = NodePath.join(dir, "calls.log");
-      for (const path of [stateDir, binDir, NodePath.dirname(unitPath)]) {
-        NodeFS.mkdirSync(path, { recursive: true });
-      }
-      const database = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "statev2.sqlite"));
-      database.exec("CREATE TABLE fixture (id INTEGER)");
-      database.close();
-      NodeFS.writeFileSync(
-        unitPath,
-        renderBootServiceUnit({
-          program: [`/usr/bin/${APP_CLI_NAME}`, "__service-launcher"],
-          baseDir,
-          logPath: NodePath.join(dir, "boot-service.log"),
-          unitPath,
-        }),
-      );
-      // Closing an SSH session sends SIGHUP; sending it from the stop step needs no timing.
-      NodeFS.writeFileSync(
-        NodePath.join(binDir, "systemctl"),
-        `#!/bin/sh\necho "$2" >> "${calls}"\nif [ "$2" = stop ]; then kill -HUP "$PPID"; fi\n`,
-        { mode: 0o755 },
-      );
-      NodeFS.writeFileSync(NodePath.join(binDir, "busctl"), "#!/bin/sh\nexit 1\n", {
-        mode: 0o755,
-      });
-
-      const result = NodeChildProcess.spawnSync(
-        process.execPath,
-        [binPath, "doctor", "--fix", "--base-dir", baseDir],
-        { encoding: "utf8", env: { HOME: dir, PATH: `${binDir}:/usr/bin:/bin` } },
-      );
-
-      const steps = NodeFS.readFileSync(calls, "utf8").trim().split("\n");
-      expect(steps, `${result.stdout}\n${result.stderr}`).toContain("stop");
-      expect(steps.slice(steps.indexOf("stop"))).toContain("restart");
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
+    const baseDir = NodePath.join(dir, `${APP_SLUG}-home`);
+    const stateDir = NodePath.join(baseDir, "userdata");
+    const binDir = NodePath.join(dir, "bin");
+    const unitPath = NodePath.join(dir, ".config", "systemd", "user", BOOT_SERVICE_UNIT_FILE);
+    const calls = NodePath.join(dir, "calls.log");
+    for (const path of [stateDir, binDir, NodePath.dirname(unitPath)]) {
+      NodeFS.mkdirSync(path, { recursive: true });
     }
+    const database = new NodeSqlite.DatabaseSync(NodePath.join(stateDir, "statev2.sqlite"));
+    database.exec("CREATE TABLE fixture (id INTEGER)");
+    database.close();
+    NodeFS.writeFileSync(
+      unitPath,
+      renderBootServiceUnit({
+        program: [`/usr/bin/${APP_CLI_NAME}`, "__service-launcher"],
+        baseDir,
+        logPath: NodePath.join(dir, "boot-service.log"),
+        unitPath,
+      }),
+    );
+    // Closing an SSH session sends SIGHUP; sending it from the stop step needs no timing.
+    NodeFS.writeFileSync(
+      NodePath.join(binDir, "systemctl"),
+      `#!/bin/sh\necho "$2" >> "${calls}"\nif [ "$2" = stop ]; then kill -HUP "$PPID"; fi\n`,
+      { mode: 0o755 },
+    );
+    NodeFS.writeFileSync(NodePath.join(binDir, "busctl"), "#!/bin/sh\nexit 1\n", {
+      mode: 0o755,
+    });
+
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "doctor", "--fix", "--base-dir", baseDir],
+      { encoding: "utf8", env: { HOME: dir, PATH: `${binDir}:/usr/bin:/bin` } },
+    );
+
+    const steps = NodeFS.readFileSync(calls, "utf8").trim().split("\n");
+    expect(steps, `${result.stdout}\n${result.stderr}`).toContain("stop");
+    expect(steps.slice(steps.indexOf("stop"))).toContain("restart");
   });
 
   it("reports an unexpected failure on stderr, so --json stdout stays empty", () => {
     const dir = makeTempDir();
-    try {
-      const baseDir = NodePath.join(dir, "not-a-directory");
-      NodeFS.writeFileSync(baseDir, "");
+    const baseDir = NodePath.join(dir, "not-a-directory");
+    NodeFS.writeFileSync(baseDir, "");
 
-      const result = NodeChildProcess.spawnSync(
-        process.execPath,
-        [binPath, "thread", "list", "--json", "--base-dir", baseDir],
-        { encoding: "utf8" },
-      );
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "thread", "list", "--json", "--base-dir", baseDir],
+      { encoding: "utf8" },
+    );
 
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
-      expect(result.stdout).toBe("");
-      expect(result.stderr).toContain("ERROR");
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("ERROR");
   });
 
   it("still reads the settings it keeps from the programs it starts", () => {
     const dir = makeTempDir();
-    try {
-      const baseDir = NodePath.join(dir, "not-a-directory");
-      NodeFS.writeFileSync(baseDir, "");
+    const baseDir = NodePath.join(dir, "not-a-directory");
+    NodeFS.writeFileSync(baseDir, "");
 
-      const result = NodeChildProcess.spawnSync(
-        process.execPath,
-        [binPath, "serve", "--dev-url", "http://127.0.0.1:1", "--base-dir", baseDir],
-        { encoding: "utf8", env: { ...process.env, ANDURIL_DEV_AUTH_TOKEN: "too short" } },
-      );
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "serve", "--dev-url", "http://127.0.0.1:1", "--base-dir", baseDir],
+      { encoding: "utf8", env: { ...process.env, ANDURIL_DEV_AUTH_TOKEN: "too short" } },
+    );
 
-      expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
-      expect(result.stderr).toContain("ANDURIL_DEV_AUTH_TOKEN must contain at least 32 characters");
-    } finally {
-      NodeFS.rmSync(dir, { recursive: true, force: true });
-    }
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stderr).toContain("ANDURIL_DEV_AUTH_TOKEN must contain at least 32 characters");
   });
 });
