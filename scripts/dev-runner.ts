@@ -345,7 +345,8 @@ export const createDevRunnerEnv = Effect.fn("dev-runner.createDevRunnerEnv")(fun
   // The server stores an explicit home's state in userdata, which for ~/.anduril is the live
   // install. Left implicit, dev state goes to ~/.anduril/dev.
   const isLiveHome =
-    resolvedBaseDir === path.join(yield* HostProcess.HomeDirectory, APP_HOME_DIR_NAME);
+    path.resolve(resolvedBaseDir) ===
+    path.resolve(yield* HostProcess.HomeDirectory, APP_HOME_DIR_NAME);
   if (configuredBaseDir !== undefined && !isLiveHome) {
     output.T3CODE_HOME = resolvedBaseDir;
   } else {

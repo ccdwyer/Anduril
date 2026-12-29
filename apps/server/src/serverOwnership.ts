@@ -14,6 +14,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
 import * as Runtime from "effect/Runtime";
 import * as Schema from "effect/Schema";
+import * as CliError from "effect/cli/CliError";
 
 import {
   BOOT_SERVICE_LAUNCHD_LABEL,
@@ -54,6 +55,10 @@ export class ServerAlreadyRunningError extends Schema.TaggedError<ServerAlreadyR
   override get message(): string {
     return `An Anduril server already owns ${this.stateDir}. Stop that server, or use a separate ${APP_DISPLAY_NAME} home and pair with it, then retry. No server was stopped. server-owner.sqlite is the ownership lock; do not delete it while a server is running.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceError>()(
@@ -65,6 +70,10 @@ export class OlderBootServiceError extends Schema.TaggedError<OlderBootServiceEr
   override get message(): string {
     return `An Anduril background service set up for ${this.baseDir} may still run a release without the ownership lock. On that machine, try \`${APP_CLI_NAME} update\` and let it restart (or run \`${APP_CLI_NAME} service restart\` if the update is already installed). If the older launcher cannot update, run \`${APP_CLI_NAME} service uninstall\`, then reinstall with \`${APP_CLI_NAME} service install\` from a current CLI. You can also leave the service uninstalled. Pass \`--base-dir ${this.baseDir}\` to each command, and install a current CLI first if yours is missing or outdated. Then retry. No server was stopped.`;
   }
+
+  override get [CliError.userMessage]() {
+    return this.message;
+  }
 }
 
 export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpdatingError>()(
@@ -75,6 +84,10 @@ export class BootServiceUpdatingError extends Schema.TaggedError<BootServiceUpda
 
   override get message(): string {
     return `The T3 Code background service for ${this.baseDir} is updating. Wait for the update to finish or roll back, then retry.`;
+  }
+
+  override get [CliError.userMessage]() {
+    return this.message;
   }
 }
 

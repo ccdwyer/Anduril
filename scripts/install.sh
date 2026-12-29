@@ -22,6 +22,8 @@ set -eu
 repo="${ANDURIL_REPOSITORY:-ccdwyer/Anduril}"
 base_url="${ANDURIL_RELEASE_BASE_URL:-https://github.com/${repo}/releases/download}"
 t3_home="${ANDURIL_HOME:-$HOME/.anduril}"
+# A quoted value or a service file leaves `~` for us to expand, as the server does.
+case "$t3_home" in "~" | "~/"*) t3_home="$HOME${t3_home#"~"}" ;; esac
 case "$t3_home" in
   /*) ;;
   *)

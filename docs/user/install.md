@@ -142,18 +142,19 @@ If a working CLI times out during Anduril's readiness check, increase its probe 
 ANDURIL_CODEX_PROBE_TIMEOUT_MS=60000 ANDURIL_CLAUDE_PROBE_TIMEOUT_MS=60000 node apps/server/dist/bin.mjs serve
 ```
 
-| Provider     | Environment variable                    |
-| ------------ | --------------------------------------- |
-| Codex        | `ANDURIL_CODEX_PROBE_TIMEOUT_MS`        |
-| Claude       | `ANDURIL_CLAUDE_PROBE_TIMEOUT_MS`       |
-| Grok Build   | `ANDURIL_CURSOR_PROBE_TIMEOUT_MS`       |
-| Antigravity  | `ANDURIL_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
-| Kiro         | `ANDURIL_KIRO_PROBE_TIMEOUT_MS`         |
-| fx           | `ANDURIL_FX_PROBE_TIMEOUT_MS`           |
-| Pi           | `ANDURIL_PI_PROBE_TIMEOUT_MS`           |
-| Muse Code    | `ANDURIL_MUSE_PROBE_TIMEOUT_MS`         |
-| OpenCode     | `ANDURIL_OPENCODE_PROBE_TIMEOUT_MS`     |
-| ACP Registry | `ANDURIL_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
+| Provider       | Environment variable                    |
+| -------------- | --------------------------------------- |
+| Codex          | `ANDURIL_CODEX_PROBE_TIMEOUT_MS`        |
+| Claude         | `ANDURIL_CLAUDE_PROBE_TIMEOUT_MS`       |
+| Grok Build     | `ANDURIL_CURSOR_PROBE_TIMEOUT_MS`       |
+| Antigravity    | `ANDURIL_ANTIGRAVITY_PROBE_TIMEOUT_MS`  |
+| Kiro           | `ANDURIL_KIRO_PROBE_TIMEOUT_MS`         |
+| fx             | `ANDURIL_FX_PROBE_TIMEOUT_MS`           |
+| Pi             | `ANDURIL_PI_PROBE_TIMEOUT_MS`           |
+| Muse Code      | `ANDURIL_MUSE_PROBE_TIMEOUT_MS`         |
+| OpenCode       | `ANDURIL_OPENCODE_PROBE_TIMEOUT_MS`     |
+| GitHub Copilot | `ANDURIL_COPILOT_PROBE_TIMEOUT_MS`      |
+| ACP Registry   | `ANDURIL_ACP_REGISTRY_PROBE_TIMEOUT_MS` |
 
 ## Next steps
 

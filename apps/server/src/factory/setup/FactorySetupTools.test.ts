@@ -475,7 +475,6 @@ it.live(
         preset: IOS_PRESET,
       });
 
-      // oxlint-disable-next-line effecttsgo/process-env-in-effect -- the server reads bound variables from its own environment.
       process.env[variable] = BOUND_VALUE;
       const present = yield* call(bind);
       expect(present.change).toBe(`${NAME} is bound to ${variable}, which the running server has.`);
@@ -516,7 +515,6 @@ it.live(
       Effect.provide(makeLayer(repo, operator, { ios: true })),
       Effect.ensuring(
         Effect.sync(() => {
-          // oxlint-disable-next-line effecttsgo/process-env-in-effect -- undoes the variable set above.
           delete process.env[variable];
           NodeFS.rmSync(root, { recursive: true, force: true });
         }),
