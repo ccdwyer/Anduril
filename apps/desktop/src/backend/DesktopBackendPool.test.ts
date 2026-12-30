@@ -1,6 +1,7 @@
 import * as NodeSqlite from "node:sqlite";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { APP_CLI_NAME } from "@t3tools/contracts/appIdentity";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts/desktopBootstrap";
 import * as NetService from "@t3tools/shared/Net";
 import { assert, describe, it } from "@effect/vitest";
@@ -512,7 +513,10 @@ describe("DesktopBackendPool", () => {
                   return { response: buttons.indexOf(choice), checkboxChecked: false };
                 }),
               onErrorBox: (_title, content) => {
-                assert.include(content, `t3 service uninstall --base-dir "${homeDirectory}"`);
+                assert.include(
+                  content,
+                  `${APP_CLI_NAME} service uninstall --base-dir "${homeDirectory}"`,
+                );
                 return Deferred.succeed(ended, "uninstall advice").pipe(Effect.asVoid);
               },
               onQuit: Deferred.succeed(ended, "quit").pipe(Effect.asVoid),

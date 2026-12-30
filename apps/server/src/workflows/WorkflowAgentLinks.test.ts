@@ -512,8 +512,11 @@ it.effect.each([
       );
       refusals.push(refused.refused);
     }
-    // A later turn's refusal says nothing about this one.
-    assert.deepStrictEqual(refusals, [true, undefined]);
+    // A later turn's refusal says nothing about this one, and only a failed turn was refused.
+    assert.deepStrictEqual(
+      refusals,
+      status === "failed" ? [true, undefined] : [undefined, undefined],
+    );
   }),
 );
 
