@@ -70,6 +70,7 @@ vi.mock("../features/read-aloud/playback", () => ({
     subscribe: () => () => {},
     isReading: () => false,
     stop: vi.fn(),
+    stopMatching: vi.fn(),
   },
 }));
 vi.mock("expo-constants", () => ({ default: { expoConfig: null } }));
@@ -202,8 +203,10 @@ vi.mock("../state/session", () => ({
 vi.mock("../state/atom-registry", () => ({ appAtomRegistry: {} }));
 vi.mock("../state/threads", () => ({ environmentThreadShells: {}, threadEnvironment: {} }));
 vi.mock("../features/threads/useThreadChipIcons", () => ({ useThreadChipIcons: () => new Map() }));
-vi.mock("../state/entities", () => ({
+vi.mock("../features/threads/useLiveThreadLinkLabels", () => ({
   useLiveThreadLinkLabels: (text: string) => text,
+}));
+vi.mock("../state/entities", () => ({
   useEnvironmentPreviewTunnelOff: () => false,
 }));
 vi.mock("../state/peerLinks", () => ({ useLinkedEnvironments: () => new Map() }));

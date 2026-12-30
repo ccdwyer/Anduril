@@ -1,3 +1,4 @@
+import { scopedSettingsAreMixed } from "@t3tools/client-runtime/scoped-settings";
 import { EnvironmentAuthorizationError } from "@t3tools/contracts/auth";
 import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
@@ -24,7 +25,6 @@ import {
   planScopedSettingsClear,
   planScopedSettingsPatch,
   resolveScopedSettingsTargets,
-  scopedSettingsAreMixed,
   scopedSettingsSource,
   selectScopedSettingsEnvironments,
 } from "./scopedSettings";
@@ -301,7 +301,7 @@ describe("scoped settings writes", () => {
         upgradedLaptop({ reviewGuidesEnabled: true }),
       );
       expect(result.failed).toHaveLength(1);
-      expect(result.failed[0]!.message).not.toContain("Update T3 Code on it");
+      expect(result.failed[0]!.message).not.toContain("Update Anduril on it");
     });
 
     it("accepts a write that matches what the environment already had", async () => {
