@@ -38,7 +38,6 @@ export function LabsSettingsPanel() {
         <ThreadGroupsRow />
         <BroadcastModeRow />
         {threadPopoutsSupported ? <ThreadPopoutWindowsRow /> : null}
-        <FoldBackgroundUpdatesRow />
         {/* Clerk is only mounted when this build has Anduril Connect. */}
         {hasCloudPublicConfig() ? <GuestLinksRowWithSignIn /> : <GuestLinksRow />}
         <WorkflowsRow />
