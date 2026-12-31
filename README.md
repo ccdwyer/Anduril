@@ -576,7 +576,6 @@ Use a disposable repository and a provider account you can afford to meter befor
 | All docs                          | [docs/README.md](docs/README.md)                                       |
 | Development                       | [docs/operations/00_development.md](docs/operations/00_development.md) |
 | Architecture of the control plane | [docs/internals/01_architecture.md](docs/internals/01_architecture.md) |
-| Glossary                          | [docs/internals/00_glossary.md](docs/internals/00_glossary.md)         |
 | User guides                       | [docs/user/README.md](docs/user/README.md)                             |
 
 Factory operator entry points: [team setup](docs/factory/team-setup.md), [visual workflows](docs/factory/visual-workflows.md), [distributed architecture](docs/factory/distributed-architecture.md), [roadmap](docs/factory/roadmap-2026-12-11.md).
