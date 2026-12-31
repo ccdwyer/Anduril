@@ -38,7 +38,7 @@ In the desktop app, change **Settings → About → Update track** to switch con
 
 - Threads waiting for your approval/answer/secret—or archived, snoozed, or settled—are not auto-resumed.
 - After 3 consecutive crash recoveries of an unfinished turn, the thread waits for your next message.
-- Updating from V1? Read [Threads from older T3 Code versions](./thread-migration.md).
+- Updating from V1? Read [Recover V1 threads](#recover-v1-threads).
 
 ## Update a connected server manually
 
@@ -121,3 +121,31 @@ Then follow these steps in order:
      ```
    Replace `~/.anduril` / `$HOME\.anduril` with your `<T3 home>` so an outside shell's `ANDURIL_HOME` cannot redirect the update. Pass `--channel nightly` if this host tracks Nightly, or pass an exact release (`anduril update <version> --yes --base-dir <T3 home>`).
 6. **Check and repair the service**: With the updated `anduril` CLI and the same `--base-dir`, check `anduril service status --base-dir <T3 home>`. If the service is stopped, disabled, or missing (including on Windows after disabling the Task Scheduler task), run `anduril service install --base-dir <T3 home>`. Once the service is running again, you can reconnect the Anduril SSH environments from step 1.
+
+## Recover V1 threads
+
+First launch copies `state.sqlite` to `statev2.sqlite`. Later changes don't sync. Messages carry over, live sessions and checkpoints don't. Repeat key constraints on the next turn.
+
+Anduril does not have a whole-thread export command. Before a major server update, stop the server and back up your `userdata` directory (`~/.anduril/userdata` by default, or `<base-dir>/userdata`).
+
+If a migrated transcript is missing, inspect your backup read-only without pointing a server at it:
+
+```sh
+sqlite3 -readonly /path/to/recovery-copy/state.sqlite
+```
+
+```sql
+-- List legacy threads
+.headers on
+.mode tabs
+SELECT thread_id, title, updated_at
+FROM projection_threads
+ORDER BY updated_at DESC;
+
+-- Print one transcript
+SELECT role, text, created_at
+FROM projection_thread_messages
+WHERE thread_id = '<thread-id>'
+  AND role IN ('user', 'assistant')
+ORDER BY created_at, message_id;
+```

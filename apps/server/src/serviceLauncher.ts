@@ -17,6 +17,7 @@ import * as NodeUtil from "node:util";
 import { acquireServiceSelectionLock } from "./cloud/serviceSelectionLock.ts";
 import { RESTORE_OOMD_WATCH_SCRIPT } from "./cloud/userManagerOom.ts";
 import { windowsSystem32Path } from "@t3tools/shared/windowsSystem";
+import { fileSystemBlockSize } from "./fileSystemBlockSize.ts";
 import { isNoCopyOnWrite, markNoCopyOnWrite, onBtrfs, setNoCopyOnWrite } from "./noCopyOnWrite.ts";
 
 import type {
@@ -643,7 +644,7 @@ export interface BackupSpaceProbe {
 const filesystemBackupSpaceProbe: BackupSpaceProbe = {
   readFreeBytes: async (directory) => {
     const stats = await NodeFSP.statfs(directory);
-    return stats.bavail * stats.bsize;
+    return stats.bavail * fileSystemBlockSize(stats);
   },
   canClone: backupCanClone,
   cloneBlocksReads,

@@ -1,11 +1,6 @@
 # T3 Connect troubleshooting
 
-These steps apply only if your team [configured its own relay and sign-in service](../self-hosting.md). A T3 Connect connection passes through four stages.
-
-1. **This device** reaches T3 Connect over the internet.
-2. **T3 Connect** verifies your sign-in and host link.
-3. **The host's tunnel** (`cloudflared`) forwards the request to the host.
-4. **T3 Code on the host** answers.
+These steps apply only if your team [configured its own relay and sign-in service](../self-hosting.md).
 
 When a connection fails, open **Settings → Environments**, select the environment, and choose **Details** (**What went wrong** on mobile)—the first failed stage identifies the cause below. On the host itself, run `anduril connect status` or check **Settings → Sharing & access**.
 
@@ -35,7 +30,7 @@ Restart T3 Code on the host (`anduril service restart` for a background service)
 The host answered but couldn't complete the request. A full disk on the host is one cause.
 
 1. Check that the host has free disk space.
-2. Restart T3 Code on the host (`t3 service restart` for a background service).
+2. Restart T3 Code on the host (`anduril service restart` for a background service).
 3. If it keeps failing, copy the diagnostics from **Details** and look for the trace ID in T3 Code's log on the host.
 
 ## The T3 Connect address does not resolve or answer
@@ -54,7 +49,7 @@ If the app says **T3 Connect did not answer in time**, T3 Connect itself may be 
 If it keeps failing, or the app says **This device can't reach T3 Connect**, check the client device's network:
 
 1. Check for captive portals or dead Wi-Fi.
-2. Temporarily disable VPNs, firewalls, ad blockers, or DNS filters (on iPhone, test turning off Wi-Fi **Connectivity Assist**).
+2. Check VPN, firewall and DNS filtering.
 3. Try another network or add a direct Tailscale route ([Reach one machine several ways](./remote-access.md#reach-one-machine-several-ways)).
 
 ## Sign-in, account, or link problems
@@ -88,7 +83,7 @@ After fixing a permanent error, restart the host (`anduril service restart` or r
 
 ## Report a problem
 
-Report Anduril issues on [GitHub](https://github.com/ccdwyer/Anduril/issues) with the following details.
+Remove sensitive details before sharing diagnostics in an Anduril issue on [GitHub](https://github.com/ccdwyer/Anduril/issues) with the following details.
 
 - **Copy diagnostics** from the environment's **Details**
 - Output of `anduril connect status` on the host
