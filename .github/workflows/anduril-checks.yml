@@ -184,6 +184,12 @@ jobs:
       - name: Install Electron for desktop tests
         run: vp run --filter @t3tools/desktop ensure:electron
 
+      # Cursor adapter tests run sandboxed turns on Linux, and the SDK's cursorsandbox preflight
+      # needs unprivileged user namespaces. GitHub's Ubuntu images block them through AppArmor;
+      # upstream's runners allow them. Users on such hosts get the adapter's AppArmor notice.
+      - name: Allow user namespaces for the Cursor command sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
       - name: Test workspace suites
         # vp run stops scheduling on the first failure. Run each selected task
         # separately so xargs finishes the others and reports any failures.
