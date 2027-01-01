@@ -250,15 +250,15 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
     }),
   );
 
-  it.effect("warns about another t3 first on Windows PATH without installing behind it", () =>
+  it.effect("warns about another anduril first on Windows PATH without installing behind it", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const other = path.join(home, "other-cli");
-      const foreign = path.join(other, "t3.cmd");
+      const foreign = path.join(other, "anduril.cmd");
       yield* fs.makeDirectory(other);
-      yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
+      yield* fs.writeFileString(foreign, "@echo off\r\necho other anduril\r\n");
       const env = { PATH: other, PATHEXT: ".COM;.EXE;.BAT;.CMD" };
       const { registry, spawner } = fakePowerShell(other);
       const command = yield* commandIn(
@@ -275,7 +275,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       });
       expect((yield* Effect.flip(command.install)).message).toContain(foreign);
       expect(registry).toMatchObject({ path: other, writes: 0 });
-      expect(yield* fs.readFileString(foreign)).toContain("other t3");
+      expect(yield* fs.readFileString(foreign)).toContain("other anduril");
 
       // Shell discovery can put a folder on the desktop's PATH that no new terminal has, so when the
       // native read fails that PATH blocks nothing.
@@ -288,7 +288,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       );
       expect((yield* unread.state).shadowedBy).toBeUndefined();
       expect(yield* unread.install).toMatchObject({ onPath: true });
-      expect(offPath.registry.path).toBe(path.join(home, ".t3", "bin"));
+      expect(offPath.registry.path).toBe(path.join(home, ".anduril", "bin"));
       const installed = yield* unread.state;
       expect(installed).toMatchObject({ onPath: true });
       expect(installed.shadowedBy).toBeUndefined();
@@ -301,7 +301,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const path = yield* Path.Path;
       const home = yield* fs.makeTempDirectoryScoped();
       const other = path.join(home, "other-cli");
-      const foreign = path.join(other, "t3.cmd");
+      const foreign = path.join(other, "anduril.cmd");
       const env = { PATH: "", PATHEXT: ".COM;.EXE;.BAT;.CMD" };
       const { registry, spawner } = fakePowerShell("");
       let machinePath = "";
@@ -318,10 +318,10 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       const installed = yield* command.install;
       const launcher = installed.installedPath!;
       expect(installed.onPath).toBe(true);
-      expect(launcher).toBe(path.join(home, ".t3", "bin", "t3.cmd"));
+      expect(launcher).toBe(path.join(home, ".anduril", "bin", "anduril.cmd"));
       const launcherDir = path.dirname(launcher);
       yield* fs.makeDirectory(other);
-      yield* fs.writeFileString(foreign, "@echo off\r\necho other t3\r\n");
+      yield* fs.writeFileString(foreign, "@echo off\r\necho other anduril\r\n");
       // The desktop still holds its old PATH, but new terminals see the other CLI on machine PATH.
       env.PATH = launcherDir;
       machinePath = other;
@@ -338,7 +338,7 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
       expect(yield* command.state).toMatchObject({ onPath: false, shadowedBy: foreign });
       yield* command.uninstall;
       expect(registry.path).toBe(other);
-      expect(yield* fs.readFileString(foreign)).toContain("other t3");
+      expect(yield* fs.readFileString(foreign)).toContain("other anduril");
     }),
   );
 
