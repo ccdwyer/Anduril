@@ -165,9 +165,8 @@
       "ignoreDependencies": ["@astrojs/check", "@t3tools/docs"],
     },
     "apps/mobile-nitro": {
-      // A ui primitive the trial's thread and PR screens adopt next; nothing renders it yet.
       // Nitro UI loads the bundler plugins by their paths in app.json.
-      "ignore": ["src/ui/EnvironmentConnectionNotice.tsx", "bundler/*.ts"],
+      "ignore": ["bundler/*.ts"],
     },
     "apps/mobile": {
       // Read the resolver and transformer without bundling WebViews or generating licenses.

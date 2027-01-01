@@ -68,6 +68,7 @@ export const environmentThreadShells = createEnvironmentThreadShellAtoms({
   threadFamilyAtom: threadFamilies.familyAtom,
   subagentsSourceAtom: environmentThreadDetails.subagentsSourceAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
   needsYouAtom: waitingChatsAtom,
 });
@@ -147,6 +148,7 @@ const steadyNavigationShells = createEnvironmentThreadShellAtoms({
   shellStateAtom: environmentShell.stateValueAtom,
   threadFamilyAtom: threadFamilies.familyAtom,
   hiddenThreadTagsAtom: serverEnvironment.hiddenThreadTagsAtom,
+  hiddenThreadTagsUnreadAtom: serverEnvironment.hiddenThreadTagsUnreadAtom,
   threadGroupsEnabledAtom: serverEnvironment.threadGroupsEnabledAtom,
   needsYouAtom: waitingChatsAtom,
 });

@@ -457,8 +457,10 @@ it("maps every upstream creation path, and an unknown one to builder", () => {
     Object.keys(THREAD_CREATION_ROLES).toSorted(),
     [...OrchestrationV2CreationSource.literals].toSorted(),
   );
-  // sideChat, sideChatContextThreadId and workflowStep do not change the role; a new lineage field must be decided here.
+  // sideChat, sideChatContextThreadId, workflowStep and ownProject (a subagent delegated into another
+  // project keeps its parent's request) do not change the role; a new lineage field must be decided here.
   assert.deepStrictEqual(Object.keys(OrchestrationV2AppThreadLineage.fields).toSorted(), [
+    "ownProject",
     "parentThreadId",
     "relationshipToParent",
     "rootThreadId",

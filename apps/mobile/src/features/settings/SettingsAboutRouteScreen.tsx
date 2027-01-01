@@ -1,10 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appCommitUrl, COMMIT_TAP_COUNT } from "@t3tools/client-runtime/app-commit";
 import { T, useGT } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import * as Application from "expo-application";
 import Constants from "expo-constants";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
+import { commit } from "@t3tools/mobile-build-info";
 import { useRef, useState } from "react";
 import { Pressable, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -59,6 +61,7 @@ function AppSettingsSection() {
   const storeUpdate = useAtomValue(storeUpdateAtom);
   const updateInFlight = useRef(false);
   const hiddenUpdateTapCount = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
 
   const version = Constants.expoConfig?.version ?? "0.0.0";
   // Match app.config.ts's production fallback to avoid mislabeling builds as development.
@@ -69,6 +72,7 @@ function AppSettingsSection() {
   const versionWithBuild = build ? `${version} (${build})` : version;
   const versionLabel = variantLabel ? `${versionWithBuild} · ${variantLabel}` : versionWithBuild;
   const updateCheckAvailable = isAppUpdateCheckAvailable();
+  const commitUrl = commit ? appCommitUrl(commit) : null;
   const busy =
     updateState === "checking" || updateState === "downloading" || updateState === "restarting";
 
@@ -92,10 +96,11 @@ function AppSettingsSection() {
   }
 
   function handleVersionPress() {
-    if (!updateCheckAvailable || updateInFlight.current) return;
+    if (updateInFlight.current) return;
     const tap = registerHiddenUpdateTap(hiddenUpdateTapCount.current);
     hiddenUpdateTapCount.current = tap.nextCount;
-    if (tap.shouldCheck) {
+    if (tap.nextCount === COMMIT_TAP_COUNT) setCommitShown(true);
+    if (tap.shouldCheck && updateCheckAvailable) {
       void checkForUpdate();
     }
   }
@@ -160,7 +165,7 @@ function AppSettingsSection() {
       {LEGAL_URL ? (
         <SettingsRow icon="doc.text" label={gt`Legal`} fullScreenTarget="SettingsLegal" />
       ) : null}
-      {updateCheckAvailable ? (
+      {updateCheckAvailable || commit ? (
         <Pressable
           accessibilityLabel={gt`Version ${{ version: versionLabel }}`}
           accessibilityRole="text"
@@ -172,6 +177,14 @@ function AppSettingsSection() {
       ) : (
         versionRow
       )}
+      {commitShown && commit ? (
+        <SettingsRow
+          icon="git.commit"
+          label={gt({ context: "a git commit" })`Commit`}
+          value={commit}
+          onPress={commitUrl ? () => void tryOpenExternalUrl(commitUrl) : undefined}
+        />
+      ) : null}
     </SettingsSection>
   );
 }

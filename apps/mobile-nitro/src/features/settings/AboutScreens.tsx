@@ -1,10 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
+import { appCommitUrl, COMMIT_TAP_COUNT } from "@t3tools/client-runtime/app-commit";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import { APP_DISPLAY_NAME } from "@t3tools/contracts/appIdentity";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { formatBytes } from "@t3tools/shared/formatBytes";
 import { msg } from "gt-i18n";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Platform } from "nitro-ui-core";
 import { useNavigation, useRoute } from "nitro-ui-navigation";
 import type { StackNavigationProp } from "nitro-ui-navigation";
@@ -37,12 +38,15 @@ import { clearStartupCrashRecords, loadStartupCrashRecords } from "./crashLog.ts
 import { filterNitroLicenses, findNitroLicense, NITRO_LICENSES } from "./licenses.ts";
 
 const reviewPage = storeReviewPage;
+const commitUrl = T3_COMMIT ? appCommitUrl(T3_COMMIT) : null;
 
 export function AboutScreen() {
   const navigation = useNavigation<StackNavigationProp<SettingsRoutes>>();
   const presentations = useAtomValue(environmentPresentations.presentationsAtom);
   const m = useMessages();
   const storeUpdate = useAtomValue(storeUpdateAtom);
+  const versionTaps = useRef(0);
+  const [commitShown, setCommitShown] = useState(false);
   const isAndroid = Platform.OS === "android";
   return (
     <SettingsPage>
@@ -62,7 +66,20 @@ export function AboutScreen() {
           icon="info.circle"
           title={m(msg("Version"))}
           detail={t3Platform().appVersion()}
+          onPress={() => {
+            versionTaps.current += 1;
+            if (versionTaps.current === COMMIT_TAP_COUNT) setCommitShown(true);
+          }}
         />
+        {commitShown && T3_COMMIT ? (
+          <GroupedRow
+            icon="git.commit"
+            title={m(msg({ context: "a git commit" })`Commit`)}
+            detail={T3_COMMIT}
+            chevron={commitUrl !== null}
+            onPress={commitUrl === null ? undefined : () => openUrl(commitUrl)}
+          />
+        ) : null}
         {storeUpdate === null ? null : (
           <GroupedRow
             icon="arrow.down.circle"

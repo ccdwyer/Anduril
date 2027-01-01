@@ -1427,6 +1427,7 @@
   "2afa39d723d2310b": "Downloading update…",
   "4a5322248e3eb6a1": "Update required",
   "df0efc81cb7bcfa1": ["Version ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Managed by ", ["organization"], "."],
   "8970e5abf453eb43": "The desktop app on this machine closes and relaunches to update.",
   "513d89bb3dc1272b": ["Get help from ", ["organization"]],
@@ -3157,6 +3158,8 @@
   "eef84702a1f835eb": ["Anduril uses the name ", ["name"], " for the provider itself. Choose another one for this account."],
   "7b421fa00833aeca": "Enter a name.",
   "964bf1f1730cb384": [["provider"], " isn't installed"],
+  "3ec291a05872d6fc": "Hold phone alerts while you're at your computer",
+  "cfeaffbcbdad649a": "A finished turn waits up to two minutes, and reading it first skips the alert. Approvals, questions and failures alert right away.",
   "a4656c0da1840e7b": ["Using ", ["names"], " requires ", ["providerName"], " ", ["version"], " or newer, but the claude-code Homebrew cask only has ", ["latestVersion"], ". Switch to the claude-code@latest cask: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4129,8 +4132,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " of ", ["total"], " agent working"], "other": [["live"], " of ", ["total"], " agents working"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agent done"], "other": [["count"], " agents done"] }]],
   "45fefda8ed839d5d": "Could not synchronize the thread.",
   "da591440b6b0d949": "Could not load earlier activity.",
   "716d2957c562c136": "Work history changed. Retry loading it.",
@@ -8243,7 +8244,6 @@
   "c2b314b4088fd929": ["Other machines can't reach ", ["label"], " at its saved address. Enter another."],
   "32d1930040b35523": ["The code is sent to ", ["destination"], ". Check that it's your machine."],
   "a25679ec22b49778": ["Agents on ", ["environment"], " can then work with threads there."],
-  "4bbbaafe1ee73673": "Hide again",
   "14a0796d7ef21fbc": "guest link",
   "314add0fae19ebf9": "stop sharing",
   "041a3af25f4040ad": ["Add ", ["environment"]],

@@ -494,6 +494,10 @@ it.effect("a steer's dispatch error reads steered when upstream accepted it", ()
                   getInstance: () => Effect.succeed({ driverKind: "codex" } as never),
                 }),
                 Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+                  // Steering never commits a receipt itself; only the delivery status is read.
+                  prepareCommit: () => {
+                    throw new Error("prepareCommit is not used by steering delivery");
+                  },
                   getByCommandId: (commandId) =>
                     Effect.succeed(
                       status === null
@@ -1234,6 +1238,10 @@ it.effect("asks upstream's command receipts what it holds of a continuation", ()
     // not readable yet.
     const receipts = (answer: "read" | "error") =>
       Layer.mock(CommandReceiptStore.CommandReceiptStoreV2)({
+        // Steering never commits a receipt itself; only the delivery status is read.
+        prepareCommit: () => {
+          throw new Error("prepareCommit is not used by steering delivery");
+        },
         getByCommandId: (commandId) =>
           Effect.suspend(() => {
             asked.push(commandId);
