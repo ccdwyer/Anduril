@@ -44,6 +44,7 @@ export function CatalogRecovery({ children }: { children: ReactNode }) {
         void make()
           .pipe(
             Effect.flatMap((store) => store.startOver),
+            Effect.scoped,
             Effect.provide(MobileSecureStorage.layer),
             Effect.runPromise,
           )

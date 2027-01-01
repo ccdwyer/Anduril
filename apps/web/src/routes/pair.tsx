@@ -20,11 +20,9 @@ export const Route = createFileRoute("/pair")({
     if (authGateState.status === "authenticated" && location.hash.startsWith("factory-connect=")) {
       return { authGateState };
     }
-    if (
-      authGateState.status === "authenticated" ||
-      authGateState.status === "hosted-static" ||
-      authGateState.status === "guest"
-    ) {
+    // "guest" gets here only when a link on the guest page is preloaded. Sending it to "/" would
+    // loop, because "/" sends it back here and a preload follows redirects without a limit.
+    if (authGateState.status === "authenticated" || authGateState.status === "hosted-static") {
       throw redirect({ to: "/", replace: true });
     }
     return {
@@ -40,7 +38,7 @@ function PairRouteView() {
   const hash = useLocation({ select: (location) => location.hash });
   const { authGateState } = Route.useRouteContext();
 
-  if (!authGateState) {
+  if (!authGateState || authGateState.status === "guest") {
     return null;
   }
 

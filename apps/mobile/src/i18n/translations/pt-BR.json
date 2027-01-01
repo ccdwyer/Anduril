@@ -1427,6 +1427,7 @@
   "2afa39d723d2310b": "Baixando atualização…",
   "4a5322248e3eb6a1": "Atualização necessária",
   "df0efc81cb7bcfa1": ["Versão ", ["version"]],
+  "08ee131f304c3cfa": "Commit",
   "004b2b37fbbf025e": ["Gerenciado por ", ["organization"], "."],
   "8970e5abf453eb43": "O app desktop nesta máquina fecha e reabre para atualizar.",
   "513d89bb3dc1272b": ["Obter ajuda de ", ["organization"]],
@@ -3157,6 +3158,8 @@
   "eef84702a1f835eb": ["O Anduril usa o nome ", ["name"], " para o próprio provedor. Escolha outro para esta conta."],
   "7b421fa00833aeca": "Informe um nome.",
   "964bf1f1730cb384": [["provider"], " não está instalado"],
+  "3ec291a05872d6fc": "Segurar os alertas do celular enquanto você está no computador",
+  "cfeaffbcbdad649a": "Um turno concluído espera até dois minutos, e ler antes disso cancela o alerta. Aprovações, perguntas e falhas alertam na hora.",
   "a4656c0da1840e7b": ["Usar ", ["names"], " requer ", ["providerName"], " ", ["version"], " ou mais recente, mas o cask claude-code do Homebrew só tem ", ["latestVersion"], ". Mude para o cask claude-code@latest: ", ["command"]],
   "20538d70a2b66a9f": [
     [
@@ -4155,8 +4158,6 @@
       }
     ]
   ],
-  "435de8cfdaf4f8f6": [["total", "plural", { "one": [["live"], " de ", ["total"], " agente trabalhando"], "other": [["live"], " de ", ["total"], " agentes trabalhando"] }]],
-  "fdef871fce25764a": [["count", "plural", { "one": [["count"], " agente concluído"], "other": [["count"], " agentes concluídos"] }]],
   "45fefda8ed839d5d": "Não foi possível sincronizar a thread.",
   "da591440b6b0d949": "Não foi possível carregar a atividade anterior.",
   "716d2957c562c136": "O histórico de trabalho mudou. Tente carregá-lo novamente.",
@@ -8685,7 +8686,6 @@
   "c2b314b4088fd929": ["Outras máquinas não alcançam ", ["label"], " no endereço salvo. Informe outro."],
   "32d1930040b35523": ["O código é enviado para ", ["destination"], ". Confirme que é a sua máquina."],
   "a25679ec22b49778": ["Agentes em ", ["environment"], " poderão trabalhar com threads lá."],
-  "4bbbaafe1ee73673": "Ocultar novamente",
   "14a0796d7ef21fbc": "link de convidado",
   "314add0fae19ebf9": "parar de compartilhar",
   "041a3af25f4040ad": ["Adicionar ", ["environment"]],
