@@ -213,6 +213,10 @@ export interface ClaudeAgentSdkQuerySession {
   ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   /** The CLI's pid while it runs; the factory's CPU probe reads its descendants. */
   readonly processId?: () => number | undefined;
+  /** True when Claude confirms, or refuses and all it sent before that is handled. */
+  readonly withdrawPrompt?: (
+    uuid: string,
+  ) => Effect.Effect<boolean, ClaudeAgentSdkQueryRunnerError>;
   readonly lostStdioRoute?: () => boolean;
   readonly retriedMcpServers?: ReadonlyArray<string>;
   readonly failedStdio?: () => ReadonlyArray<string>;

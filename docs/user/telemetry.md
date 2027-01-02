@@ -112,7 +112,7 @@ A report you approve contains what the agent expected, what happened, and any wo
 
 Before saving a report, Anduril tries to remove your home folder, username, hostname, workspace paths, branch, project title, Git remotes, and secret-like strings. This is best effort, so read the preview. Reports are sent without your install ID or host details.
 
-Anduril keeps a copy of each report on your machine. See them with `anduril feedback list [--json]`. Reports leave your machine only while telemetry is Minimal or Full. When it is Off, the card says the report was not sent.
+Anduril keeps a copy of each report on your machine. See them with `anduril feedback list [--json]`. Saving a report deletes local copies older than 90 days. Reports leave your machine only while telemetry is Minimal or Full. When it is Off, the card says the report was not sent.
 
 ## Agent activity for mobile notifications
 

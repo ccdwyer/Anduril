@@ -40,6 +40,7 @@ Join both devices to a tailnet with [MagicDNS and HTTPS certificates](https://ta
 
 - **Browser on the server computer**: In Factory, open **Connections → Workers** and choose **Let other computers connect**. Before the first owner signs in, use the server’s startup link. After that, a server operator manages the address. It stays on across restarts and does not sign anyone in. Once Factory verifies the address, you can add a worker in the same tab. To disconnect workers and people using an address created here, choose **Turn off private address** and confirm. If the address was set up elsewhere, turn it off there.
 - **Desktop**: Enable **Settings → Sharing & access → Tailscale HTTPS**. In WSL-only mode, sign in to Tailscale on Windows and keep WSL localhost forwarding enabled.
+  It stays with the tailnet you turned it on for: on another one it pauses, and it comes back when you switch back. If you turned it on before Anduril remembered the tailnet, the one in use when you first start the updated app counts. To use it on the other tailnet instead, turn it off and on there. The route on the first tailnet stays until you switch back and remove it with the command below.
 - **Without a browser**: Run `anduril pair --tailscale` on the running server to create a pairing link. Keep it private. If port 8443 is taken, choose another with `--tailscale-serve-port`. To remove the address that command created, run `tailscale serve --https=8443 --set-path=/ off` with the port you used. To publish only while the server runs, start it with `anduril serve --tailscale-serve` instead.
 
 ### Balance new threads across machines
@@ -82,7 +83,7 @@ The original becomes read-only. Recent messages travel with the thread. Recreate
 - **Git** needs a commit. A new worktree receives unpushed commits, edits and new files. Ignored files stay behind. Push first for transfers over 50 MB. An already checked-out branch gives you a detached checkout. A divergent destination branch can block the move.
 - Commit and push submodule edits and changed Git LFS content first. Commit parent gitlink changes or avoid **Skip** on the destination. Stage LFS renames, copies and deletions. LFS files arrive as pointers and need Git LFS and a trusted endpoint. LFS inside submodules can't move.
 - **No project** allows 10,000 entries and 50 MiB. Ignored files, `.env` variants and `node_modules` stay behind. Links, nested repositories, special files and incompatible names can block transfer.
-- Subagent threads stay behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
+- Subagent threads stay behind. If one resumes after a usage limit, its result goes to the moved thread. When that machine is off, T3 Code keeps trying for about a week and then says so in the copy left behind. Check the report for leftover work and `t3code/moved/…` branches. If limited by the link, open the destination and choose **Make it a normal thread** to lift those restrictions.
 
 ## Manage or revoke access
 
