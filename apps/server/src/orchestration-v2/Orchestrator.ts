@@ -5094,7 +5094,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           continue;
         const run = yield* projectionStore.getRun(effect.threadId, steer.runId);
         if (run === undefined) continue;
-        yield* writeSystemEvents(stoppedSteerEvents(run, steer, yield* DateTime.now));
+        const stopped = stoppedSteerEvents(run, steer, yield* DateTime.now);
+        // B1 Steering: routing owns an unread factory steer's fallback, so its item only ends here.
+        yield* writeSystemEvents(
+          isFactorySteerMessage(steer.messageId) ? stopped.slice(0, 1) : stopped,
+        );
       }
     },
     // Stop has committed, so a failed notice must not fail it.

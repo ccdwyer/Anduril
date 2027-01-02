@@ -14,12 +14,22 @@ import * as NodeUtil from "node:util";
 import * as NodeZlib from "node:zlib";
 
 import { rebuildReleaseTar } from "../../apps/server/src/cloud/releasePatch.ts";
+import { APP_CLI_NAME, appEnvName } from "../../packages/contracts/src/appIdentity.ts";
+import { CLI_RELEASE_BASE_URL_ENV } from "../../packages/shared/src/cliRelease.ts";
 
 const sha256 = (bytes) => NodeCrypto.createHash("sha256").update(bytes).digest("hex");
 const gunzip = NodeUtil.promisify(NodeZlib.gunzip);
 
-const BASE_URL =
-  process.env.T3CODE_RELEASE_BASE_URL || "https://github.com/pingdotgg/t3code/releases/download";
+// This copy's own releases: the Anduril-named base URL, else the repository running the
+// workflow. Never upstream's, whose archives do not match this copy's.
+function releaseBaseUrl() {
+  const name = appEnvName(CLI_RELEASE_BASE_URL_ENV);
+  const configured = process.env[name]?.trim();
+  if (configured) return configured;
+  const repository = process.env.GITHUB_REPOSITORY?.trim();
+  if (repository) return `https://github.com/${repository}/releases/download`;
+  throw new Error(`Set ${name} or GITHUB_REPOSITORY to find the previous release.`);
+}
 // Publishing waits for this script, so it starts no patch after this long.
 const BUDGET_MS = 60_000;
 // Bounds the memory a server needs to apply a patch.
@@ -201,6 +211,7 @@ async function verify(patch, before, scratch) {
 async function main([previousTag, version, archivesDir, outputDir]) {
   const deadline = Date.now() + BUDGET_MS;
   const base = previousTag.slice(1);
+  const baseUrl = releaseBaseUrl();
   // Before any download, since no patch can be built without it.
   NodeChildProcess.execFileSync("zstd", ["--version"]);
   NodeFS.mkdirSync(outputDir, { recursive: true });
@@ -213,7 +224,9 @@ async function main([previousTag, version, archivesDir, outputDir]) {
       file: NodePath.join(archivesDir, archive),
       name: archive.replace(/\.tar\.gz$/, `.from-${base}.patch`),
       before: settle(
-        download(`${BASE_URL}/${previousTag}/${archive.replace(`t3-${version}-`, `t3-${base}-`)}`),
+        download(
+          `${baseUrl}/${previousTag}/${archive.replace(`${APP_CLI_NAME}-${version}-`, `${APP_CLI_NAME}-${base}-`)}`,
+        ),
       ),
       after: settle(NodeFSP.readFile(NodePath.join(archivesDir, archive)).then(unpack)),
     }));
