@@ -13,12 +13,14 @@ import { derive } from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import { CodexProviderCapabilities } from "../../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
@@ -516,6 +518,58 @@ it.effect("leaves an unread factory steer to routing when its run ends", () =>
       assert.equal(
         (yield* h.runsFor(stockMessage)).filter((candidate) => candidate.id !== run.id).length,
         1,
+      );
+    }).pipe(Effect.provide(h.layer));
+  }),
+);
+
+// Stop settles a steer whose send the provider never answered. Routing owns a factory steer's
+// fallback, so its item only ends: no "not confirmed" notice with a resend prompt.
+it.effect("ends a factory steer the provider never answered at Stop without a resend notice", () =>
+  Effect.gen(function* () {
+    const sending = yield* Deferred.make<void>();
+    const h = yield* harness("factory-steer-unanswered-stop", () =>
+      Deferred.succeed(sending, undefined).pipe(Effect.andThen(Effect.never)),
+    );
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const run = yield* h.startFirstTurn;
+      const factoryMessage = h.factoryMessage(run);
+      yield* h.steer(factoryMessage, run.id);
+      yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(sending);
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("stop"),
+        threadId: h.threadId,
+      });
+      const interrupted = yield* orchestrator.streamDomainEvents.pipe(
+        Stream.filter(
+          (event) =>
+            event.type === "run.updated" &&
+            event.payload.id === run.id &&
+            event.payload.status === "interrupted",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+        Effect.forkScoped,
+      );
+      // The provider never confirms the interrupt either, so Stop's deadline settles the run.
+      yield* worker.drain().pipe(Effect.forkScoped);
+      while (interrupted.pollUnsafe() === undefined) yield* TestClock.adjust("1 second");
+      yield* (yield* ThreadCommandExecutor.ThreadCommandExecutor).withLock(h.threadId, Effect.void);
+      const { turnItems } = yield* orchestrator.getThreadProjection(h.threadId);
+      assert.equal(
+        turnItems.find((item) => item.type === "user_message" && item.messageId === factoryMessage)
+          ?.status,
+        "cancelled",
+      );
+      assert.deepEqual(
+        turnItems.filter(
+          (item) => item.type === "system_notice" && item.title === "Steer delivery not confirmed",
+        ),
+        [],
       );
     }).pipe(Effect.provide(h.layer));
   }),

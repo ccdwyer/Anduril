@@ -135,6 +135,7 @@ import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { PageEmptyState, PageEmptyTile, PageEmptyTiles } from "../PageEmptyState";
 import { ConnectionStatusDot, connectionPhaseDotClassName } from "../ConnectionStatusDot";
 import { resolvePastedPath } from "@t3tools/shared/path";
+import { insertLocalizedDigits } from "~/lib/localizedDigits";
 import { markdownProseDirection, textDirection } from "~/textDirection";
 import { useManagedPolicy } from "~/state/managedPolicy";
 import { ManagedNotice } from "../ManagedPolicy";
@@ -2395,6 +2396,7 @@ function ScheduledTaskEditorForm({
                     max={MAX_WEBHOOK_DELIVERY_AGE_MINUTES}
                     placeholder={gt`Run every request`}
                     value={draft.maxDeliveryAgeMinutes}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2451,6 +2453,7 @@ function ScheduledTaskEditorForm({
                     max={3600}
                     placeholder="120"
                     value={draft.coalesceWindowSeconds}
+                    onBeforeInput={insertLocalizedDigits}
                     onChange={(event) =>
                       setDraft((current) => ({
                         ...current,
@@ -2634,6 +2637,7 @@ function ScheduledTaskEditorForm({
                   step="any"
                   className="w-24"
                   value={draft.intervalMinutes}
+                  onBeforeInput={insertLocalizedDigits}
                   onChange={(event) =>
                     setDraft((current) => ({ ...current, intervalMinutes: event.target.value }))
                   }

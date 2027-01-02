@@ -288,6 +288,8 @@ function LinkEnvironmentAction({ environmentId }: { readonly environmentId: Envi
 export interface LinkEnvironmentPrefill {
   /** The machine to link to, by environment id, or `ANOTHER_ADDRESS` with `address`. */
   readonly choice: string | null;
+  /** The access picked at first, for a flow that needs more than the default. */
+  readonly access?: AuthMcpClientAccess;
   readonly address?: string;
   /** With `address`: more addresses for the same machine, used while `address` is left as is. */
   readonly alternateAddresses?: ReadonlyArray<string>;
@@ -314,12 +316,15 @@ export function LinkEnvironmentDialog({
   environmentId,
   open,
   onOpenChange,
+  onLinked,
   trigger = null,
   prefill,
 }: {
   readonly environmentId: EnvironmentId;
   readonly open: boolean;
   readonly onOpenChange: (open: boolean) => void;
+  /** Runs once a link is made, before the dialog closes. */
+  readonly onLinked?: () => void;
   readonly trigger?: ReactNode;
   readonly prefill?: LinkEnvironmentPrefill;
 }) {
@@ -354,7 +359,7 @@ export function LinkEnvironmentDialog({
   const [pasted, setPasted] = useState({ key: "", code: "" });
   // The target the user chose to paste a code for while this app could not create one.
   const [manualFor, setManualFor] = useState<string | null>(null);
-  const [access, setAccess] = useState<AuthMcpClientAccess>("approval-required");
+  const [access, setAccess] = useState<AuthMcpClientAccess>(prefill?.access ?? "approval-required");
   const [busy, setBusy] = useState(false);
   // Machines whose minting already failed, so the dialog asks for a code instead.
   const [mintFailed, setMintFailed] = useState<ReadonlySet<EnvironmentId>>(new Set());
@@ -478,7 +483,7 @@ export function LinkEnvironmentDialog({
       setAddress(prefill?.address ?? "");
       setPasted({ key: "", code: "" });
       setManualFor(null);
-      setAccess("approval-required");
+      setAccess(prefill?.access ?? "approval-required");
       setMintFailed(new Set());
       setThroughFailed(new Set());
       setAlsoLinkBack(false);
@@ -606,6 +611,7 @@ export function LinkEnvironmentDialog({
           back.detail ?? linkBatchFailureLabel(back.failure, await getMessages()),
         );
       }
+      onLinked?.();
       handleOpenChange(false);
     } else if (!isAtomCommandInterrupted(result)) {
       // Transport errors may contain the original request, including the pairing code.

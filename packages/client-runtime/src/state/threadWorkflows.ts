@@ -231,14 +231,24 @@ export function threadSupportsProviderHandoff(
   );
 }
 
+/** The provider lock is temporary here: it lifts once the worktree is ready and the agent starts. */
+export function threadProviderSwitchAwaitsWorktree(
+  projection: Pick<Projection, "runs"> | null | undefined,
+): boolean {
+  const activeRun = projection ? resolveActiveThreadRun(projection) : null;
+  return activeRun?.status === "preparing" && activeRun.workspacePreparation?.type === "worktree";
+}
+
 /** What the queue shows as waiting: the user's messages and paused updates. */
-export function countWaitingThreadRuns(projection: Pick<Projection, "runs" | "messages">): number {
+export function countWaitingThreadRuns(
+  projection: Pick<Projection, "thread" | "runs" | "messages">,
+): number {
   const { queued, pausedUpdates } = partitionQueuedRuns(projection);
   return queued.length + pausedUpdates.length;
 }
 
 /** An update from background work normally starts by itself, so it shows only once paused. */
-function partitionQueuedRuns(projection: Pick<Projection, "runs" | "messages">) {
+function partitionQueuedRuns(projection: Pick<Projection, "thread" | "runs" | "messages">) {
   const waiting = projection.runs.filter((run) => run.status === "queued");
   if (waiting.length === 0) return { queued: waiting, pausedUpdates: waiting };
 
@@ -251,10 +261,24 @@ function partitionQueuedRuns(projection: Pick<Projection, "runs" | "messages">) 
       .map((message) => message.id),
   );
   const isUpdate = (run: Run) => automaticCompletionMessageIds.has(run.userMessageId);
-  return {
-    queued: waiting.filter((run) => !isUpdate(run)),
-    pausedUpdates: waiting.filter((run) => isUpdate(run) && run.queueHeld === true),
-  };
+  const pausedUpdates = waiting.filter((run) => isUpdate(run) && run.queueHeld === true);
+  // Like the captain's conversation, its queue shows only messages the user wrote.
+  // Wait for attribution before offering a queued run for editing.
+  if (projection.thread.captain != null) {
+    const userMessageIds = new Set(
+      projection.messages
+        .filter(
+          (message) =>
+            message.createdBy === "user" && !automaticCompletionMessageIds.has(message.id),
+        )
+        .map((message) => message.id),
+    );
+    return {
+      queued: waiting.filter((run) => userMessageIds.has(run.userMessageId)),
+      pausedUpdates,
+    };
+  }
+  return { queued: waiting.filter((run) => !isUpdate(run)), pausedUpdates };
 }
 
 export function deriveThreadQueueWorkflowState(

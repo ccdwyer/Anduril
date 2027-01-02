@@ -140,4 +140,18 @@ describe(`${APP_CLI_NAME} CLI`, () => {
     expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
     expect(result.stderr).toContain("ANDURIL_DEV_AUTH_TOKEN must contain at least 32 characters");
   });
+
+  // regression: #70680
+  it("brackets an IPv6 address it cannot listen on", () => {
+    // TCP cannot listen on a multicast address, even where the kernel allows binding foreign ones.
+    const result = NodeChildProcess.spawnSync(
+      process.execPath,
+      [binPath, "serve", "--host", "ff0e::1", "--port", "47811", "--base-dir", makeTempDir()],
+      // A server that does start would otherwise block this call for good.
+      { encoding: "utf8", timeout: 60_000 },
+    );
+
+    expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(1);
+    expect(result.stderr).toContain("Could not start the server on [ff0e::1]:47811: ");
+  });
 });

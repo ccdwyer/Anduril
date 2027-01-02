@@ -1,5 +1,19 @@
 import type { NavigationState, PartialState } from "@react-navigation/native";
 import { parseFactoryDeliveryTrackingLink } from "@t3tools/contracts/factoryMobileDelivery";
+import { APP_URL_SCHEMES } from "@t3tools/contracts/appIdentity";
+
+/** The URL prefixes of app links, besides the one this build's own scheme gives. */
+export const APP_LINK_PREFIXES = [
+  ...APP_URL_SCHEMES.map((scheme) => `${scheme}://`),
+  // Anduril has no built-in hosted app; a self-hosted one is set through the environment.
+  // Read here, not from publicConfig, so this module stays free of native imports.
+  ...(process.env.EXPO_PUBLIC_HOSTED_APP_URL?.trim()
+    ? [process.env.EXPO_PUBLIC_HOSTED_APP_URL.trim()]
+    : []),
+];
+
+/** The path of a link to the thread screen. */
+export const THREAD_LINK_PATH = "threads/:environmentId?/:threadId?";
 
 /**
  * The Expo dev client launches the app via

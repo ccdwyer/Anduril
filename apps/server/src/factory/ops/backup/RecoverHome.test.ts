@@ -413,7 +413,6 @@ const decisions = {
     orchestration_v2_projection_thread_item_counts
     orchestration_v2_projection_turn_item_counts
     orchestration_v2_projection_turn_item_ordinal_buckets
-    orchestration_v2_turn_item_positions
     projection_thread_messages
     projection_thread_pull_requests
     pull_request_files_viewed

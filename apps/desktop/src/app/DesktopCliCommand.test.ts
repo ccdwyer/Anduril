@@ -3,7 +3,7 @@ import * as NodeChildProcess from "node:child_process";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
-import { cliExecutableName } from "@t3tools/contracts/appIdentity";
+import { APP_CLI_NAME, cliExecutableName } from "@t3tools/contracts/appIdentity";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { WindowsPathRegistry, type WindowsPathReader } from "@t3tools/shared/shell";
 import * as Effect from "effect/Effect";
@@ -205,6 +205,42 @@ it.layer(NodeServices.layer)("DesktopCliCommand", (it) => {
         expect(yield* fs.exists(upgradedLink)).toBe(false);
         expect((yield* upgraded.install).installedPath).toBe(upgradedLink);
       }
+    }),
+  );
+
+  it.effect("finds and removes only the current Anduril home's links", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const localBin = path.join(home, ".local", "bin");
+      const bin = path.join(home, "bin");
+      const env = { PATH: `${bin}:${localBin}` };
+      const firstHome = path.join(home, "first");
+      const first = yield* commandIn({ home, baseDir: firstHome, env });
+      const second = yield* commandIn({ home, env });
+
+      yield* first.install;
+      // While the first home is offline its dangling link still occupies ~/.local/bin/anduril.
+      yield* fs.rename(firstHome, `${firstHome}.offline`);
+      const installed = yield* second.install;
+      yield* fs.rename(`${firstHome}.offline`, firstHome);
+
+      const link = path.join(bin, APP_CLI_NAME);
+      expect(yield* second.state).toMatchObject({ installedPath: link, onPath: true });
+      env.PATH = `${localBin}:${bin}`;
+      expect(yield* second.state).toMatchObject({
+        installedPath: link,
+        shadowedBy: path.join(localBin, APP_CLI_NAME),
+      });
+      yield* first.uninstall;
+      expect(yield* fs.exists(path.join(localBin, APP_CLI_NAME))).toBe(false);
+      expect(yield* fs.readLink(link)).toBe(installed.launcherPath);
+      expect(yield* second.state).toMatchObject({ installedPath: link, onPath: true });
+
+      // Explicit Install can still take over the remaining link in place.
+      expect((yield* first.install).installedPath).toBe(link);
+      expect(yield* fs.readLink(link)).toBe(path.join(firstHome, "bin", APP_CLI_NAME));
     }),
   );
 

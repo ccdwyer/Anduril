@@ -3,7 +3,6 @@ import { installComposerAttachmentUploads } from "./state/composer-attachment-up
 import { installThreadOutboxDelivery } from "./state/threadOutboxDelivery";
 import { installFactoryDeliveryReceipts } from "./state/factoryDelivery";
 import * as Linking from "expo-linking";
-import { APP_URL_SCHEMES } from "@t3tools/contracts/appIdentity";
 import * as SplashScreen from "expo-splash-screen";
 import { requireNativeModule } from "expo";
 import { useLocale } from "gt-react-native";
@@ -75,6 +74,7 @@ import { OverlayPortalHost } from "./components/ui/OverlayPortal";
 import { useControlTheme } from "./components/ui/useControlTheme";
 import { preloadWelcomeArt } from "./components/ui/WelcomeIntro";
 import {
+  APP_LINK_PREFIXES,
   consumeInitialAppURL,
   restoreDraftLinkState,
   shouldHandleAppLink,
@@ -82,7 +82,7 @@ import {
 } from "./lib/appLinking";
 import { consumeAndroidLaunchIntent } from "./native/androidLaunchIntent";
 import { consumeIosLaunchURL } from "./native/iosLaunchURL";
-import { HOSTED_APP_URL, hasCloudPublicConfig } from "./features/cloud/publicConfig";
+import { hasCloudPublicConfig } from "./features/cloud/publicConfig";
 import { WelcomeAfterSignOut } from "./features/connection/WelcomeRouteScreen";
 import { takeScheduledTaskNewLink } from "./features/settings/scheduled-task-editor-state";
 import {
@@ -197,11 +197,7 @@ async function readInitialURL(): Promise<string | null> {
 }
 
 const appLinking = {
-  prefixes: [
-    Linking.createURL("/"),
-    ...APP_URL_SCHEMES.map((scheme) => `${scheme}://`),
-    ...(HOSTED_APP_URL ? [HOSTED_APP_URL] : []),
-  ],
+  prefixes: [Linking.createURL("/"), ...APP_LINK_PREFIXES],
   config: { initialRouteName: "Home" },
   filter: (url: string) => shouldHandleAppLink(url, hasCloudPublicConfig()),
   ...(Platform.OS === "android" && {
